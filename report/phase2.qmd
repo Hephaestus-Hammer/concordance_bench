@@ -1298,7 +1298,7 @@ pipeline tab reads seven named end-to-end pipelines with matched seeds (seed i a
 | all-gpu | covariance-eigh (GPU) | brute force (GPU) | cuGraph |
 | hybrid | covariance-eigh (GPU) | brute force (GPU) | leidenalg |
 | seurat-defaults | ScaleData (unit variance) + IRLBA | annoy, k = 20, SNN graph | Louvain (Seurat) |
-| brisc-defaults | scaled (unit variance) block Krylov, float32 | IVF, k = 20, SNN graph | Leiden (brisc), small clusters merged |
+| brisc-defaults | scaled (unit variance) block Krylov, float32 | IVF, 15 neighbours (self included), SNN graph | Leiden (brisc), small clusters merged |
 
 **seurat-defaults** is Seurat run as a Seurat user would, with one exception: the neighbour search
 uses all 50 PCs (Seurat's own default is the first 10). It scales every gene to unit variance before
@@ -1310,8 +1310,9 @@ implementation: there cl-seurat clusters the baseline's graph, not its own SNN g
 Louvain itself.
 
 **brisc-defaults** is brisc with its defaults, which are close to Seurat's: genes scaled to unit
-variance inside a block Krylov PCA (always in float32, the only type its PCA accepts), 20 neighbours
-from an inverted-file index (k-means, then the nearest clusters searched exhaustively), a Jaccard SNN
+variance inside a block Krylov PCA (always in float32, the only type its PCA accepts), 15 neighbours
+(the cell itself included, as every kNN here; brisc's own default is 20 besides the cell) from an
+inverted-file index (k-means, then the nearest clusters searched exhaustively), a Jaccard SNN
 graph, and its own serial Leiden, which merges clusters under 5 cells into a neighbour. PCA and kNN
 use every core of their job (8). The same caveat holds: compare it on accuracy, stability, cost and time.
 Its stages are in the stage tabs too (pc-brisc, nn-brisc, cl-brisc), between the exact baselines.

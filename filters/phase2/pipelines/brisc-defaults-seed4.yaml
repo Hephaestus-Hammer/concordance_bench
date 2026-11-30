@@ -7,14 +7,14 @@ picks:
     '*': all
   pca:
     pc-brisc:
-    - 93e05037
+    - a1902acf
   knn:
     nn-brisc:
-    - 3f712482
+    - 5897548d
   cluster:
     cl-brisc:
-    - 4c957f05
-    - e2bfc9bf
-    - ed224d71
-    - 2c9a2740
-    - 1938dfae
+    - 683bafea
+    - 10585dd8
+    - e782cbc1
+    - 93f92a66
+    - add851a0

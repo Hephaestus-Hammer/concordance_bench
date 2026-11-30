@@ -57,8 +57,8 @@ with Seurat's shared-nearest-neighbour graph (`--connectivities snn`; `nn_scanpy
 to the partitions, and the `_snn` modules against each other compare libraries' neighbours
 under one shared weighting.
 
-- **`snn`** is the same definition in every module (scanpy and rapids forks, and
-  Seurat's and brisc's kNN in phase 2): the Jaccard index |N_i ∩ N_j| / |N_i ∪ N_j|
+- **`snn`** is the same definition in the scanpy and rapids forks and Seurat's kNN in
+  phase 2 (brisc's own SNN graph prunes differently): the Jaccard index |N_i ∩ N_j| / |N_i ∪ N_j|
   of the neighbour sets, each cell itself included, k = `n_neighbors`; edges below
   1/15 removed (Seurat's `prune.SNN`, the module default `--snn_prune`); diagonal 1.
   rapids-singlecell's own `method="jaccard"` is PhenoGraph's variant (kNN edges only,
@@ -87,6 +87,26 @@ rapids commits above. omni-huggingface already accepted it. `f2dfe37` also carri
 changes made on `baseline-options` after `fcd967d`: PCA reads every input format, real
 randomized and lanczos solvers (not used here), `knn.py --n_jobs` and the same stored
 k (n_neighbors − 1) on every kNN path. So results are not byte-comparable with 0.7 runs.
+
+## brisc: the official omni-scrna/brisc module (decided 30/11)
+
+The phase 2 brisc arm (`pc-brisc`, `nn-brisc`, `cl-brisc`) runs
+`omni-scrna/brisc@70420ca` instead of this repository's `modules/brisc/` (removed; the
+earlier runs' scripts are at `f6af3b9`). It is referenced directly (`entrypoint: pca`,
+`knn`, `cluster`), not through `stage`, so these jobs have no denet trace or obkit phases,
+only Snakemake's `performance.txt` (lower bounds), until the module profiles itself.
+
+- **kNN size: `n_neighbors: 15`**, the cell itself included (14 stored), as every other
+  kNN module here, instead of brisc's default of 20 besides the cell (`k: 20` before). The
+  arm compares brisc's method at the shared neighbourhood size rather than its default k.
+- **Threads:** the module takes `OMP_NUM_THREADS`, which Snakemake sets to the job's
+  threads (= the stage's `cores`): 8 for PCA and kNN as before; Leiden serial as before.
+- **Dropped options:** `--num_threads` and `--min_shared_neighbors` (brisc's default
+  pruning now); neither was set in the plan.
+- **Loadings** are recovered with another scaling (`V / sum(E^2)` rather than unit norm).
+- **brisc version:** the module is written against 0.2.5 (PyPI); the plan's `envs/brisc.yml`
+  keeps 0.2.6 (conda-forge, MKL). Checked: every call it makes exists in 0.2.6, and
+  pca → knn → cluster runs end to end on synthetic data.
 
 ## rapids-singlecell version (decided 04/11)
 
