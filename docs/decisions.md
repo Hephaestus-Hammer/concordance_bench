@@ -93,8 +93,8 @@ k (n_neighbors − 1) on every kNN path. So results are not byte-comparable with
 The phase 2 brisc arm (`pc-brisc`, `nn-brisc`, `cl-brisc`) runs
 `omni-scrna/brisc@70420ca` instead of this repository's `modules/brisc/` (removed; the
 earlier runs' scripts are at `f6af3b9`). It is referenced directly (`entrypoint: pca`,
-`knn`, `cluster`), not through `stage`, so these jobs have no denet trace or obkit phases,
-only Snakemake's `performance.txt` (lower bounds), until the module profiles itself.
+`knn`, `cluster`); it has no `-prof` entrypoints, so these jobs have no denet trace or obkit
+phases, only Snakemake's `performance.txt` (lower bounds), until the module profiles itself.
 
 - **kNN size: `n_neighbors: 15`**, the cell itself included (14 stored), as every other
   kNN module here, instead of brisc's default of 20 besides the cell (`k: 20` before). The
@@ -107,6 +107,33 @@ only Snakemake's `performance.txt` (lower bounds), until the module profiles its
 - **brisc version:** the module is written against 0.2.5 (PyPI); the plan's `envs/brisc.yml`
   keeps 0.2.6 (conda-forge, MKL). Checked: every call it makes exists in 0.2.6, and
   pca → knn → cluster runs end to end on synthetic data.
+
+## Profiling in the modules, not a `stage` wrapper (decided 30/11)
+
+The plans used to run every PCA, kNN and Leiden module through this repository's `stage`
+entrypoint (`modules/stage.sh`): the module and its script were plan parameters, and the
+wrapper cloned the module and ran the script under the denet CLI. That kept the traces but
+hid the real module from ob (provenance named this repository; ob neither fetched nor cached
+the module). Now each fork carries the profiling itself, after upstream's convention of a
+plain entrypoint plus a `-prof` twin (`pca` / `pca-prof`):
+
+- `pca-prof: prof-pca.py` (and knn, cluster) on each fork's `prof-entrypoints` branch: a file,
+  because ob runs an entrypoint as a file path (upstream's `pca-prof: denet pca.py` runs as
+  `python3 denet pca.py`). `src/prof.py`, the same in every fork, starts the script paused,
+  attaches denet's `ProcessMonitor`, and lets it run: the trace starts at the script's first
+  instruction, as under the CLI. stdout and stderr go to `module.log` and through live;
+  SIGTERM/SIGINT reach the script; cold numba/CuPy/CUDA caches unless `PROF_CACHE=warm`
+  (was `CONCORDANCE_CACHE`).
+- denet and obkit are optional: without denet the script runs unprofiled; without obkit
+  (`src/phases.py` in the Python forks; Seurat's logger is vendored) no phases are logged.
+- Lost against the CLI: denet's host record (`--write-env`), which `analysis/` does not
+  read. Commits: scanpy `d15e92f`, rapids `9f55500`, Seurat `1e4b82e`. Every parameter hash
+  changed (no `module`/`script`), so the phase 2 filters were regenerated; the float32 plan
+  and its filters were regenerated the way `scripts/run_phase2.sbatch` makes them.
+- Phase 2 behaviour: scanpy `9dd05b3` -> `d15e92f` adds only the shared readers/writers
+  (byte-identical files), `--output`, `--connectivities` (default native) and the optional
+  phases; rapids `1d2ff76` -> `9f55500` the same plus the merge of its two branches; Seurat
+  `dbffe69` -> `1e4b82e` only the entrypoint files.
 
 ## rapids-singlecell version (decided 04/11)
 

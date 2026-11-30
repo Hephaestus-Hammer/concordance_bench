@@ -7,14 +7,14 @@ picks:
     '*': all
   pca:
     pc-baseline:
-    - eba368c5
+    - 6d838dd1
   knn:
     nn-baseline:
-    - '41002591'
+    - 16fef549
   cluster:
     cl-baseline:
-    - 2818e574
-    - af7e238c
-    - e081cf19
-    - 7e972898
-    - 5dac19e4
+    - 9521d38b
+    - 2a19987a
+    - 080c5718
+    - 1eab12de
+    - 479e4198

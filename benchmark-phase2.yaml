@@ -98,74 +98,74 @@ stages:
         name: "Baseline: PCA (covariance_eigh, float64, 1 BLAS thread)"
         software_environment: scanpy
         resources: {cores: 1, mem_mb: 16000}
-        repository: &stage {url: https://github.com/Hephaestus-Hammer/concordance_bench, commit: 1e341e1afaba453e6ee46511609f86d06aed9105, entrypoint: stage}
+        repository: &scanpy_pca {url: https://github.com/Hephaestus-Hammer/scanpy, commit: d15e92f22b3f4b34e42d2a2a9072afe334e3ddea, entrypoint: pca-prof}
         parameters:
-          - {module: &m_fork "https://github.com/Hephaestus-Hammer/scanpy@9dd05b3a882128f9a01104e8da2ec697e8d9019f", script: pca.py, solver: covariance_eigh, n_components: 50, dtype: float64, blas_threads: 1, random_seed: 0}
+          - {solver: covariance_eigh, n_components: 50, dtype: float64, blas_threads: 1, random_seed: 0}
       - id: pc-scanpy
         name: "scanpy defaults: PCA (arpack)"
         software_environment: scanpy
-        repository: *stage
+        repository: *scanpy_pca
         parameters:
-          - {module: *m_fork, script: pca.py, solver: arpack, n_components: 50, dtype: float64, random_seed: [0, 1, 2, 3, 4]}
+          - {solver: arpack, n_components: 50, dtype: float64, random_seed: [0, 1, 2, 3, 4]}
       - id: pc-randomized
         name: "PCA, randomized (CPU, implicit centring, 1 BLAS thread)"
         software_environment: scanpy
         resources: {cores: 1, mem_mb: 16000}
-        repository: *stage
+        repository: *scanpy_pca
         parameters:
-          - {module: *m_fork, script: pca.py, solver: randomized, n_components: 50, dtype: float64, blas_threads: 1, random_seed: [0, 1, 2, 3, 4]}
+          - {solver: randomized, n_components: 50, dtype: float64, blas_threads: 1, random_seed: [0, 1, 2, 3, 4]}
       - id: pc-lanczos
         name: "PCA, Lanczos bidiagonalisation (CPU, PROPACK, tol 1e-5, 1 BLAS thread)"
         software_environment: scanpy
         resources: {cores: 1, mem_mb: 16000}
-        repository: *stage
+        repository: *scanpy_pca
         parameters:
-          - {module: *m_fork, script: pca.py, solver: lanczos, n_components: 50, dtype: float64, blas_threads: 1, random_seed: [0, 1, 2, 3, 4]}
+          - {solver: lanczos, n_components: 50, dtype: float64, blas_threads: 1, random_seed: [0, 1, 2, 3, 4]}
       - id: pc-rapids
         name: "rapids-singlecell PCA (covariance eigh, GPU)"
         software_environment: rapids
         requires_capabilities: [gpu]
         resources: {cores: 2, mem_mb: 16000}
-        repository: *stage
+        repository: &rapids_pca {url: https://github.com/Hephaestus-Hammer/rapids-singlecell, commit: 9f55500828133d794a2d842825ecb46af34f8458, entrypoint: pca-prof}
         parameters:
-          - {module: &m_rapids "https://github.com/Hephaestus-Hammer/rapids-singlecell@1d2ff7633cbce50d30624b0ceb45928cc30aebcf", script: pca.py, solver: covariance-eigh, n_components: 50, dtype: float64, random_seed: 0}
+          - {solver: covariance-eigh, n_components: 50, dtype: float64, random_seed: 0}
       - id: pc-rapids-randomized
         name: "rapids-singlecell PCA, randomized (Halko, GPU)"
         software_environment: rapids
         requires_capabilities: [gpu]
         resources: {cores: 2, mem_mb: 16000}
-        repository: *stage
+        repository: *rapids_pca
         parameters:
-          - {module: *m_rapids, script: pca.py, solver: randomized-halko, n_components: 50, dtype: float64, random_seed: [0, 1, 2, 3, 4]}
+          - {solver: randomized-halko, n_components: 50, dtype: float64, random_seed: [0, 1, 2, 3, 4]}
       - id: pc-rapids-lanczos
         name: "rapids-singlecell PCA, Lanczos (GPU)"
         software_environment: rapids
         requires_capabilities: [gpu]
         resources: {cores: 2, mem_mb: 16000}
-        repository: *stage
+        repository: *rapids_pca
         parameters:
-          - {module: *m_rapids, script: pca.py, solver: lanczos, n_components: 50, dtype: float64, random_seed: [0, 1, 2, 3, 4]}
+          - {solver: lanczos, n_components: 50, dtype: float64, random_seed: [0, 1, 2, 3, 4]}
       - id: pc-rapids-jacobi
         name: "rapids-singlecell PCA, Jacobi (GPU, dense input)"
         software_environment: rapids
         requires_capabilities: [gpu]
         resources: {cores: 2, mem_mb: 32000}
-        repository: *stage
+        repository: *rapids_pca
         parameters:
-          - {module: *m_rapids, script: pca.py, solver: jacobi, dense: "true", n_components: 50, dtype: float64, random_seed: 0}
+          - {solver: jacobi, dense: "true", n_components: 50, dtype: float64, random_seed: 0}
       # Seurat with its defaults (the seurat-defaults pipeline only, in no slice): ScaleData
       # (unit variance, clip 10), then RunPCA (IRLBA). R computes in double only: no dtype, so
       # the float32 plan leaves it as it is.
       - id: pc-seurat
         name: "Seurat defaults: ScaleData + RunPCA (IRLBA)"
         software_environment: seurat
-        repository: &stage_r {url: https://github.com/Hephaestus-Hammer/concordance_bench, commit: 0cb97331ecb375448a40bebd141f9fe9939feac6, entrypoint: stage}
+        repository: &seurat_pca {url: https://github.com/Hephaestus-Hammer/seurat, commit: 1e4b82ef920ff683a8bd6227f4df9c0add30a758, entrypoint: pca-prof}
         parameters:
-          - {module: &m_seurat "https://github.com/Hephaestus-Hammer/seurat@dbffe697614ddce6d940625f8179ead7bbd63ed0", script: pca.R, solver: approximate, n_components: 50, scale: "true", random_seed: [0, 1, 2, 3, 4]}
+          - {solver: approximate, n_components: 50, scale: "true", random_seed: [0, 1, 2, 3, 4]}
       # brisc with its defaults (the brisc-defaults pipeline only): genes scaled to unit variance
       # inside the solver, 50 PCs, the stage's cores (OMP_NUM_THREADS). The official
-      # omni-scrna/brisc module, referenced directly rather than through `stage`: no denet trace
-      # or obkit phases (Snakemake's performance.txt only) until it profiles itself. float32
+      # omni-scrna/brisc module: it has no -prof entrypoint, so no denet trace or obkit phases
+      # (Snakemake's performance.txt only) until it profiles itself. float32
       # always (brisc's pca() takes nothing else), so no dtype: the float32 plan leaves it as it is.
       - id: pc-brisc
         name: "brisc defaults: pca (scaled, float32, 8 threads)"
@@ -185,38 +185,38 @@ stages:
       - id: nn-baseline
         name: "Baseline: kNN (exact, sklearn brute force, 1 BLAS thread)"
         software_environment: scanpy
-        repository: *stage
+        repository: &scanpy_knn {url: https://github.com/Hephaestus-Hammer/scanpy, commit: d15e92f22b3f4b34e42d2a2a9072afe334e3ddea, entrypoint: knn-prof}
         parameters:
-          - {module: *m_fork, script: knn.py, n_neighbors: 15, flavor: umap, transformer: sklearn, blas_threads: 1, random_seed: 0}
+          - {n_neighbors: 15, flavor: umap, transformer: sklearn, blas_threads: 1, random_seed: 0}
       - id: nn-scanpy
         name: "scanpy defaults: kNN (pynndescent, 1 thread)"
         software_environment: scanpy
-        repository: *stage
+        repository: *scanpy_knn
         parameters:
-          - {module: *m_fork, script: knn.py, n_neighbors: 15, flavor: umap, transformer: pynndescent, n_jobs: 1, random_seed: [0, 1, 2, 3, 4]}
+          - {n_neighbors: 15, flavor: umap, transformer: pynndescent, n_jobs: 1, random_seed: [0, 1, 2, 3, 4]}
       - id: nn-scanpy-mt
         name: "kNN, pynndescent on 8 threads"
         software_environment: scanpy
         resources: {cores: 8, mem_mb: 16000}
-        repository: *stage
+        repository: *scanpy_knn
         parameters:
-          - {module: *m_fork, script: knn.py, n_neighbors: 15, flavor: umap, transformer: pynndescent, n_jobs: 8, random_seed: [0, 1, 2, 3, 4]}
+          - {n_neighbors: 15, flavor: umap, transformer: pynndescent, n_jobs: 8, random_seed: [0, 1, 2, 3, 4]}
       - id: nn-rapids
         name: "rapids-singlecell kNN (cuVS brute force, GPU)"
         software_environment: rapids
         requires_capabilities: [gpu]
         resources: {cores: 2, mem_mb: 16000}
-        repository: *stage
+        repository: &rapids_knn {url: https://github.com/Hephaestus-Hammer/rapids-singlecell, commit: 9f55500828133d794a2d842825ecb46af34f8458, entrypoint: knn-prof}
         parameters:
-          - {module: *m_rapids, script: knn.py, n_neighbors: 15, flavor: rapids, random_seed: 0}
+          - {n_neighbors: 15, flavor: rapids, random_seed: 0}
       # Seurat defaults except the PCs: FindNeighbors with k 20, annoy (50 trees), SNN pruned at
       # 1/15, on all 50 PCs (Seurat's own default is 1:10). Connectivities: the SNN graph.
       - id: nn-seurat
         name: "Seurat defaults: FindNeighbors (annoy, k 20, SNN)"
         software_environment: seurat
-        repository: *stage_r
+        repository: &seurat_knn {url: https://github.com/Hephaestus-Hammer/seurat, commit: 1e4b82ef920ff683a8bd6227f4df9c0add30a758, entrypoint: knn-prof}
         parameters:
-          - {module: *m_seurat, script: knn.R, k: 20, n_dims: 0, random_seed: [0, 1, 2, 3, 4]}
+          - {k: 20, n_dims: 0, random_seed: [0, 1, 2, 3, 4]}
       # brisc: IVF neighbours (k-means, search the nearest clusters), then its Jaccard SNN graph
       # (brisc's default pruning), the stage's cores. n_neighbors 15, the cell itself included,
       # as every other kNN module here (brisc's own default is 20 besides the cell).
@@ -239,30 +239,30 @@ stages:
       - id: cl-baseline
         name: "Baseline: Leiden (leidenalg, until converged, undirected)"
         software_environment: scanpy
-        repository: *stage
+        repository: &scanpy_cluster {url: https://github.com/Hephaestus-Hammer/scanpy, commit: d15e92f22b3f4b34e42d2a2a9072afe334e3ddea, entrypoint: cluster-prof}
         parameters:
-          - {module: *m_fork, script: cluster.py, flavor: leidenalg, n_iterations: -1, blas_threads: 1, resolution: [0.05, 0.2, 0.5, 1.0, 2.0], random_seed: [0, 1, 2, 3, 4]}
+          - {flavor: leidenalg, n_iterations: -1, blas_threads: 1, resolution: [0.05, 0.2, 0.5, 1.0, 2.0], random_seed: [0, 1, 2, 3, 4]}
       - id: cl-scanpy
         name: "scanpy defaults: Leiden (igraph, 2 iterations)"
         software_environment: scanpy
-        repository: *stage
+        repository: *scanpy_cluster
         parameters:
-          - {module: *m_fork, script: cluster.py, flavor: igraph, resolution: [0.05, 0.2, 0.5, 1.0, 2.0], random_seed: [0, 1, 2, 3, 4]}
+          - {flavor: igraph, resolution: [0.05, 0.2, 0.5, 1.0, 2.0], random_seed: [0, 1, 2, 3, 4]}
       - id: cl-rapids
         name: "rapids-singlecell Leiden (cuGraph, GPU)"
         software_environment: rapids
         requires_capabilities: [gpu]
         resources: {cores: 2, mem_mb: 16000}
-        repository: *stage
+        repository: &rapids_cluster {url: https://github.com/Hephaestus-Hammer/rapids-singlecell, commit: 9f55500828133d794a2d842825ecb46af34f8458, entrypoint: cluster-prof}
         parameters:
-          - {module: *m_rapids, script: cluster_graph.py, method: rapids-leiden, resolution: [0.05, 0.2, 0.5, 1.0, 2.0], random_seed: [0, 1, 2, 3, 4]}
+          - {method: rapids-leiden, resolution: [0.05, 0.2, 0.5, 1.0, 2.0], random_seed: [0, 1, 2, 3, 4]}
       # Seurat's default algorithm (original Louvain) on the SNN graph, over the same grid.
       - id: cl-seurat
         name: "Seurat defaults: FindClusters (Louvain)"
         software_environment: seurat
-        repository: *stage_r
+        repository: &seurat_cluster {url: https://github.com/Hephaestus-Hammer/seurat, commit: 1e4b82ef920ff683a8bd6227f4df9c0add30a758, entrypoint: cluster-prof}
         parameters:
-          - {module: *m_seurat, script: cluster.R, flavor: louvain_original, resolution: [0.05, 0.2, 0.5, 1.0, 2.0], random_seed: [0, 1, 2, 3, 4]}
+          - {flavor: louvain_original, resolution: [0.05, 0.2, 0.5, 1.0, 2.0], random_seed: [0, 1, 2, 3, 4]}
       # brisc's own Leiden (serial, deterministic at a seed) on its SNN graph, clusters under 5
       # cells merged into a neighbour (min_cluster_size), over the same grid.
       - id: cl-brisc

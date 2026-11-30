@@ -91,17 +91,18 @@ scanpy modules run the fork above (upstream
 [omni-scrna/scanpy](https://github.com/omni-scrna/scanpy) plus options and phase
 logging), the rapids modules a fork of
 [omni-scrna/rapids-singlecell](https://github.com/omni-scrna/rapids-singlecell)
-that only adds `--output` (api 0.8) and `--connectivities`.
+that adds `--output` (api 0.8), `--connectivities` and the profiled entrypoints.
 
-Every PCA, kNN and Leiden module runs through this repo's `stage` entrypoint
-(`modules/stage.sh`), the approach of sc-brrr's `prof.sh`: the module is a
-parameter (`module: <git url>@<commit>`, `script: pca.py`), checked out once per
-commit into `~/.cache/concordance_bench/modules`, and its script runs unchanged
-under [denet](https://github.com/btraven00/denet), which writes `denet.jsonl`
-(CPU, memory, threads, GPU) and `module.log` next to the job's outputs. denet is
-added to `envs/scanpy.yml` and `envs/rapids.yml`. A wrapper is needed because
-ob (0.7.0 when it was written) runs the modules' own `-prof` entrypoints (`denet pca.py`) as
-`python3 denet pca.py`.
+The plans reference every PCA, kNN and Leiden module at its profiled entrypoint
+(`pca-prof`, `knn-prof`, `cluster-prof`). Each fork has a `prof-<script>.py` per
+script that runs it unchanged under [denet](https://github.com/btraven00/denet), which
+writes `denet.jsonl` (CPU, memory, threads, GPU) and `module.log` next to the job's
+outputs; each job starts with cold compilation caches (`PROF_CACHE=warm` keeps the
+shared ones). denet is in `envs/scanpy.yml`, `envs/rapids.yml` and `envs/seurat.yml`;
+without it the `-prof` entrypoints run the scripts unprofiled, and the plain entrypoints
+(`pca`, `knn`, `cluster`) are the same scripts without the wrapper. obkit, which logs
+phases, is optional in the scripts too. (upstream's `pca-prof: denet pca.py` names a
+command, which ob runs as `python3 denet pca.py`; an entrypoint has to be a file.)
 
 Seeded modules (arpack PCA, pynndescent kNN, every Leiden) list seeds 0-19. The
 noise floor is measured one stage at a time: `filters/noise-*.yaml` vary one
@@ -197,7 +198,6 @@ concordance-bench/
 ├── omnibenchmark.yaml         # entrypoints for this repo's own modules (below)
 ├── modules/
 │   ├── hao_input.py           # Hao .h5ad -> feature-selection output format + truth labels
-│   ├── stage.sh               # entrypoint `stage`: a module's script, unchanged, under denet
 │   └── concordance.py         # later: pairwise metric stage (once proven in analysis/)
 │
 ├── profiles/

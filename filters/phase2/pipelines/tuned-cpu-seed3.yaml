@@ -7,14 +7,14 @@ picks:
     '*': all
   pca:
     pc-randomized:
-    - 6ceb188f
+    - 19f1d9b5
   knn:
     nn-scanpy-mt:
-    - 30395cc4
+    - 376dd9bd
   cluster:
     cl-baseline:
-    - 1acdf95e
-    - f5737dfe
-    - f43d2d2a
-    - 841a0c19
-    - 322726fb
+    - ad066f68
+    - 3cebf71a
+    - e536fbcf
+    - 4fe808e3
+    - 973222ac

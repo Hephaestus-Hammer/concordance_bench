@@ -1,7 +1,7 @@
 """Runtime, cores and memory per job, and per phase where the module logs phases.
 
-denet: the `stage` entrypoint (modules/stage.sh) runs each module script under
-`denet --json run` and writes <output_dir>/denet.jsonl next to the outputs. Modules
+denet: each module's `-prof` entrypoint (the forks' prof-*.py) runs its script under
+denet and writes <output_dir>/denet.jsonl next to the outputs. Modules
 that use obkit's logger also write <output_dir>/obkit-events.jsonl: start and end
 records for named phases (load, compute, write, ...). Parsing and the join of the two
 are obkit.prof's (installed from the Hephaestus-Hammer/obkit fork, see pixi.toml):

@@ -50,15 +50,15 @@ pipelines (scanpy, rapids) across runs and seeds, plus resource use per job.
   `ob run` goes through a filter. Same-seed replicates (non-seed noise such as
   GPU atomics) will be separate `ob run`s into separate output folders, merged in
   `analysis/`, instead of `hao_input`'s `replicate` parameter (Ben's suggestion).
-- **scanpy modules on a fork.** `pc_/cl_baseline` and `pc_/cl_scanpy` pin
-  `Hephaestus-Hammer/scanpy` (branch `baseline-options`); the kNN modules
-  (`nn_scanpy[_snn]`, `nn_baseline[_snn]`) pin its `knn-options` branch, the same
-  `knn.py` plus `--connectivities native|umap|snn`. `baseline-options` adds `covariance_eigh`, `--transformer`, `--n_iterations`, `--blas_threads`
+- **Modules on forks.** Every scanpy module pins `Hephaestus-Hammer/scanpy` (branch
+  `prof-entrypoints`: `baseline-options` with `knn-options` merged, plus the `-prof`
+  entrypoints), rapids `Hephaestus-Hammer/rapids-singlecell` (branch `prof-entrypoints`:
+  omni-scrna's `29b6614` plus `--output`, `--connectivities`, its `main`'s input formats
+  and the `-prof` entrypoints), Seurat `Hephaestus-Hammer/seurat` (branch
+  `prof-entrypoints`: `main` plus the `-prof` entrypoints). `baseline-options` adds `covariance_eigh`, `--transformer`, `--n_iterations`, `--blas_threads`
   and load/compute/write phases to omni-scrna/scanpy, with upstream's defaults. Move them back to `omni-scrna/scanpy`
   once those are merged upstream. The fork's `knn.py` and `cluster.py` have
-  `--blas_threads` too, so every baseline stage runs with 1 BLAS thread. The rapids
-  modules pin `Hephaestus-Hammer/rapids-singlecell` (branch `knn-weights`):
-  omni-scrna's `29b6614` plus `--output` (api 0.8) and `--connectivities`.
+  `--blas_threads` too, so every baseline stage runs with 1 BLAS thread.
 - **Environment pinning.** The module environments are pixi environments
   (`[feature.data|scanpy|rapids]` in `pixi.toml`), locked in `pixi.lock`.
   `envs/<env>.yml`, which ob reads, are generated from the lock with
@@ -66,9 +66,11 @@ pipelines (scanpy, rapids) across runs and seeds, plus resource use per job.
   in `pixi.toml`, then `pixi lock` and `pixi run lock-envs`; never edit `envs/`.
   rapids-singlecell is 0.18.1, newer than the module's 0.16.1 pin
   (`docs/decisions.md`).
-- **Resource traces.** Every PCA, kNN and Leiden module runs through the `stage`
-  entrypoint (`modules/stage.sh`, like sc-brrr's `prof.sh`): the module is the
-  `module` parameter (`<url>@<commit>`), its script `script`; the script runs
-  unchanged under denet (`<output_dir>/denet.jsonl`, `module.log`). Changing a
-  module means changing its `module` parameter. Jobs without a trace fall back to
-  Snakemake's `performance.txt` (sparse sampling: lower bounds).
+- **Resource traces.** The plans reference every PCA, kNN and Leiden module at its
+  `-prof` entrypoint (`pca-prof`, `knn-prof`, `cluster-prof`): the fork's own
+  `prof-*.py` (`src/prof.py`) runs the script unchanged under denet
+  (`<output_dir>/denet.jsonl`, `module.log`), cold compilation caches unless
+  `PROF_CACHE=warm`; without denet the script runs unprofiled. obkit is optional in the
+  scripts too. Changing a module means changing its `repository.commit`. Jobs without a
+  trace (omni-scrna/brisc: no `-prof` entrypoint) fall back to Snakemake's
+  `performance.txt` (sparse sampling: lower bounds).

@@ -7,14 +7,14 @@ picks:
     '*': all
   pca:
     pc-rapids:
-    - 0d503afb
+    - 1de2f2f6
   knn:
     nn-rapids:
-    - 96e29d7a
+    - 8239e596
   cluster:
     cl-rapids:
-    - 83cc4354
-    - 0e1e7052
-    - 639829ac
-    - 159b6600
-    - 92f39121
+    - 97ab441d
+    - d976a32a
+    - 3f6587cb
+    - b239ddda
+    - 53ca5397

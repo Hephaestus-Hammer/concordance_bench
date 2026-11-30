@@ -7,14 +7,14 @@ picks:
     '*': all
   pca:
     pc-seurat:
-    - 82c0e827
+    - 5f3393f1
   knn:
     nn-seurat:
-    - d35d5774
+    - 7f39288f
   cluster:
     cl-seurat:
-    - de15c619
-    - 7b7e9bc2
-    - 95f36856
-    - 624650f1
-    - 845effaf
+    - 55859cd1
+    - d92abd6b
+    - 054e20e1
+    - 2a7a3d24
+    - f5ccad7b

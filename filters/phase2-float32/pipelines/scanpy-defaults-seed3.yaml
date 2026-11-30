@@ -7,14 +7,14 @@ picks:
     '*': all
   pca:
     pc-scanpy:
-    - d0163517
+    - 90ae1e41
   knn:
     nn-scanpy:
-    - 2d0da903
+    - 144038e5
   cluster:
     cl-scanpy:
-    - 48a262b2
-    - 61a887a4
-    - 8b1027eb
-    - d2de90d1
-    - 75d91d01
+    - e2747a4c
+    - c350e45c
+    - 538dbc17
+    - 0f154dc1
+    - 89ed3f92
