@@ -43,18 +43,32 @@ def main():
     p.add_argument("--name", required=True)
     p.add_argument("--data_h5ad", type=Path, required=True)
     p.add_argument("--replicate", type=int, default=0)
+    # ob api >= 0.8 passes one `--output <id>=<path>` per declared output; older runtimes
+    # pass none, and the files go to <output_dir>/<name><suffix> as before.
+    p.add_argument("--output", dest="outputs", action="append", default=[], metavar="ID=PATH")
     args = p.parse_args()
+    outputs = {}
+    for s in args.outputs:
+        oid, sep, path = s.partition("=")
+        if not sep or not oid or not path:
+            p.error(f"--output wants ID=PATH, got {s!r}")
+        outputs[oid] = Path(path)
+
+    def out(oid, suffix):
+        return outputs.get(oid, args.output_dir / f"{args.name}{suffix}")
 
     a = ad.read_h5ad(args.data_h5ad)
     X = sp.csr_matrix(a.X, dtype=np.float32)
     keep = np.bincount(X.indices, minlength=X.shape[1]) > 0
     X, genes = X[:, keep], a.var_names[keep]
 
-    args.output_dir.mkdir(parents=True, exist_ok=True)
-    write_omni_h5(X, genes, a.obs_names, args.output_dir / f"{args.name}_normalized_selected.h5")
+    h5, tsv = out("normalized_selected_h5", "_normalized_selected.h5"), out("rawdata_clusters_truth", ".clusters_truth.tsv")
+    for f in (h5, tsv):
+        f.parent.mkdir(parents=True, exist_ok=True)
+    write_omni_h5(X, genes, a.obs_names, h5)
     truth = pd.DataFrame({"cell_id": a.obs_names, "truths": a.obs["label"].astype(str).to_numpy(),
                           "truths_cl": a.obs["label_cl"].astype(str).to_numpy()})
-    truth.to_csv(args.output_dir / f"{args.name}.clusters_truth.tsv", sep="\t", index=False)
+    truth.to_csv(tsv, sep="\t", index=False)
     print(f"{args.name}: {X.shape[0]} cells x {X.shape[1]} genes ({(~keep).sum()} empty genes dropped)")
 
 
