@@ -6,17 +6,17 @@ record. Every non-default setting in `benchmark.yaml` gets an entry here.
 
 ## Defaults table
 
-"scanpy defaults" is what the `pc-scanpy`, `nn-scanpy` and `cl-scanpy` modules
+"scanpy defaults" is what the `pc_scanpy`, `nn_scanpy` and `cl_scanpy` modules
 run now: `omni-scrna/scanpy@b98b70b`'s code paths, through the
-`Hephaestus-Hammer/scanpy@fcd967d` fork (same defaults; adds options and phase
-logging).
+`Hephaestus-Hammer/scanpy` fork (same defaults; adds options and phase logging):
+`f2dfe37` (`baseline-options`) for PCA and Leiden, `fd16f19` (`knn-options`) for kNN.
 
 | Stage | Setting | scanpy defaults | Blessed | Why |
 |---|---|---|---|---|
 | PCA | solver | `arpack` | `covariance_eigh` | Direct method: no iterations, tolerance or random start, so the seed has no effect. `arpack` is iterative and seed-dependent. |
 | PCA | dtype | float64 (set in the plan) | float64 | |
 | kNN | search | exact below 8,192 cells, pynndescent (approximate) above | exact (brute force) at every size | The switch is silent. All three sizes in the plan (10k, 50k, 100k) are above it, so the scanpy-defaults kNN is approximate everywhere. |
-| kNN | connectivities | `umap` | `umap` | Deterministic once the neighbours are fixed. |
+| kNN | connectivities | `umap` | `umap`, and `snn` in the `_snn` modules | Deterministic once the neighbours are fixed. `snn`: see *kNN connectivities* below. |
 | Leiden | implementation | igraph | leidenalg | Reproducible per seed; avoids igraph's `n_iterations=-1` bug. |
 | Leiden | iterations | 2 | `-1` (until converged) | |
 | Leiden | graph | undirected | undirected | Like the GPU implementation. |
@@ -46,6 +46,47 @@ Checked against the pinned commits.
 - **Only `pca.py` exposes `--blas_threads`** (0 = inherit `OMP_NUM_THREADS`) in
   `omni-scrna/scanpy`; `knn.py` and `cluster.py` have no thread setting. Added to
   both in the fork (`fcd967d`); the baseline uses 1 in every stage.
+
+## kNN connectivities (decided 30/11)
+
+Every kNN module runs twice on the same neighbours: with its own UMAP weights
+(`--connectivities native`, the default; `nn_scanpy`, `nn_baseline`, `nn_rapids`) and
+with Seurat's shared-nearest-neighbour graph (`--connectivities snn`; `nn_scanpy_snn`,
+`nn_baseline_snn`, `nn_rapids_snn`). Every Leiden module clusters on that
+`/connectivities` group, so the pair `X vs X_snn` measures what the weighting alone does
+to the partitions, and the `_snn` modules against each other compare libraries' neighbours
+under one shared weighting.
+
+- **`snn`** is the same definition in every module (scanpy and rapids forks, and
+  Seurat's and brisc's kNN in phase 2): the Jaccard index |N_i ∩ N_j| / |N_i ∪ N_j|
+  of the neighbour sets, each cell itself included, k = `n_neighbors`; edges below
+  1/15 removed (Seurat's `prune.SNN`, the module default `--snn_prune`); diagonal 1.
+  rapids-singlecell's own `method="jaccard"` is PhenoGraph's variant (kNN edges only,
+  averaged, unpruned), so the rapids module computes it on the host instead.
+- **`umap` is not a third arm**: all three modules already use UMAP weights
+  (`flavor: umap`; rapids has only those), so `--connectivities umap` would duplicate
+  `native`. scanpy's `gauss` kernel was left out.
+- **Separate modules, not a `connectivities: [native, snn]` list**: a filter's `first`
+  keeps only a module's first parameter combination, so a list would silently drop
+  `snn` from every seed-0 filter. As modules, `first`/`all` keep meaning seed 0/every
+  seed, and analysis labels name the weighting by module id.
+- **Commits**: the scanpy kNN modules pin `Hephaestus-Hammer/scanpy@fd16f19`
+  (`knn-options`): `baseline-options`' `knn.py` plus `--connectivities`. The rapids
+  modules pin `Hephaestus-Hammer/rapids-singlecell@6491ffc` (`knn-weights`): the
+  previous pin `omni-scrna/rapids-singlecell@29b6614` plus `--output` (api 0.8) and
+  `--connectivities`, nothing else.
+
+## api 0.8 (30/11)
+
+`benchmark.yaml` moved to `api_version: "0.8.0"` (ob 0.8.0) on the `api-0.8` branch.
+Module ids changed from `-` to `_` (0.8 rejects `-`); filters follow. Under 0.8 every
+module gets `--output <id>=<path>`, which a CLI that rejects unknown arguments fails
+on, so every module moved to a commit that accepts it: `hao_input` (this repo),
+`Hephaestus-Hammer/scanpy@f2dfe37` for PCA and Leiden (was `fcd967d`), and the kNN and
+rapids commits above. omni-huggingface already accepted it. `f2dfe37` also carries
+changes made on `baseline-options` after `fcd967d`: PCA reads every input format, real
+randomized and lanczos solvers (not used here), `knn.py --n_jobs` and the same stored
+k (n_neighbors − 1) on every kNN path. So results are not byte-comparable with 0.7 runs.
 
 ## rapids-singlecell version (decided 04/11)
 

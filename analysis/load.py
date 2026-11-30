@@ -3,14 +3,17 @@
 Reads only; never writes into out/.
 
 ob nests every node's directory inside its parent's, so a file's path is its
-whole lineage:
+whole lineage. Plans at api_version 0.8.0 (benchmark.yaml) give each node one
+directory, below 0.8.0 (the phase 2 plans) three:
 
-    out/<stage>/<module>/.<hash>/<stage>/<module>/.<hash>/.../<file>
+    out/<stage>.<module>[.<hash>]/<stage>.<module>[.<hash>]/.../<file>     (0.8)
+    out/<stage>/<module>/.<hash>/<stage>/<module>/.<hash>/.../<file>       (0.7)
 
 Each node directory holds the parameters.json that ob writes for that node.
 """
 
 import json
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -65,15 +68,30 @@ def _is_node_dir(d):
     return d.name.startswith(".") or (d / "parameters.json").exists()
 
 
+# api 0.8 node directory: <stage>.<module>[.<hash>]; ids are letters, digits and _ from 0.8.
+_FLAT_NODE = re.compile(r"(?P<stage>\w+)\.(?P<module>\w+)(?:\.[0-9a-f]{8})?")
+
+
+def _is_out_root(d):
+    return (d / "Snakefile").exists() or (d / ".metadata").exists()
+
+
 def lineage(path):
     """Nodes from the dataset down to the node that wrote `path`."""
     nodes = []
     d = Path(path).absolute().parent
-    while _is_node_dir(d) and d.parent != d:
-        module, stage = d.parent, d.parent.parent
-        nodes.append(Node(stage.name, module.name, _read_params(d)))
-        d = stage.parent
-        if (d / "Snakefile").exists() or (d / ".metadata").exists():
+    while d.parent != d:
+        flat = _FLAT_NODE.fullmatch(d.name)
+        if flat:
+            nodes.append(Node(flat["stage"], flat["module"], _read_params(d)))
+            d = d.parent
+        elif _is_node_dir(d):
+            module, stage = d.parent, d.parent.parent
+            nodes.append(Node(stage.name, module.name, _read_params(d)))
+            d = stage.parent
+        else:
+            break
+        if _is_out_root(d):
             break
     if not nodes:
         raise ValueError(f"not inside an ob output tree: {path}")

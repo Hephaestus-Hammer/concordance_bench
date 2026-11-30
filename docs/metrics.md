@@ -11,8 +11,8 @@ Every pair of runs is labelled by what differs between their lineages
 
 - the stages whose module or settings differ, joined by `+` (`pca`, `knn`,
   `pca+knn`, `cluster`, …); where exactly one stage differs, also the two modules
-  (`knn: nn-baseline vs nn-rapids`, module ids in alphabetical order; `knn:
-  nn-scanpy settings` for one module with different settings), so one library can
+  (`knn: nn_baseline vs nn_rapids`, module ids in alphabetical order; `knn:
+  nn_scanpy settings` for one module with different settings), so one library can
   be compared with another at one stage (`analysis/load.py`, `pair_group`);
 - `seed: <stage>` if only random seeds differ, naming the stage(s) whose seed
   differs (`seed: pca`, `seed: knn`, `seed: cluster`): that stage's noise
@@ -53,6 +53,11 @@ store the same number. For `n_neighbors = 15`, scanpy's exact path stores 14
 raw output: the cell itself as an explicit zero plus 15 neighbours. Comparing
 all stored neighbours would cap the overlap at 14/15 even for identical
 searches. The report shows the stored counts of both graphs next to each pair.
+
+A kNN module and its `_snn` twin (`knn: nn_baseline vs nn_baseline_snn`) find the
+same neighbours and differ only in the edge weights, so their overlap is 1 by
+construction (at a matched seed): the weighting shows up in the Leiden metrics
+downstream, not here.
 
 ## ARI
 

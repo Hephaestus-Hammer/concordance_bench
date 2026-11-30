@@ -24,7 +24,7 @@ nbclient = "*"
 nbformat = "*"
 
 [pypi-dependencies]
-omnibenchmark = "==0.7.0"              # the `ob` CLI; pinned because its CLI changes between releases
+omnibenchmark = "==0.8.0"              # the `ob` CLI; pinned because its CLI changes between releases
 snakemake-executor-plugin-slurm = "*"  # for profiles/slurm
 # analysis/resources.py: denet traces and per-phase attribution (obkit.prof); the fork until it is upstream
 obkit = { git = "https://github.com/Hephaestus-Hammer/obkit.git", rev = "ce93f57f807e70ee7f4ab021c54d99e08346efd4", subdirectory = "python" }

@@ -5,14 +5,17 @@ picks:
   input:
     hao_input: all
   pca:
-    pc-scanpy: first
-    pc-baseline: all
-    pc-rapids: all
+    pc_scanpy: first
+    pc_baseline: all
+    pc_rapids: all
   knn:
-    nn-scanpy: first
-    nn-baseline: all
-    nn-rapids: all
+    nn_scanpy: first
+    nn_scanpy_snn: first
+    nn_baseline: all
+    nn_baseline_snn: all
+    nn_rapids: all
+    nn_rapids_snn: all
   cluster:
-    cl-scanpy: first
-    cl-baseline: first
-    cl-rapids: first
+    cl_scanpy: first
+    cl_baseline: first
+    cl_rapids: first

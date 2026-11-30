@@ -23,9 +23,12 @@ pipelines (scanpy, rapids) across runs and seeds, plus resource use per job.
 
 - Use the omnibenchmark-* skills in `.claude/skills/` before writing plan YAML,
   modules or running `ob`.
-- `ob` is pinned to 0.7.0 in `pixi.toml`. Its CLI changes between releases, so
+- `ob` is pinned to 0.8.0 in `pixi.toml`. Its CLI changes between releases, so
   check `ob <cmd> --help` in the pixi environment rather than guessing flags.
-- The plan uses `api_version: "0.7.0"`.
+- `benchmark.yaml` uses `api_version: "0.8.0"`: stage and module ids are letters,
+  digits and `_` only, every module gets `--output <id>=<path>` per output, and each
+  node has one directory, `<stage>.<module>.<hash>`. The phase 2 plans stay at
+  `"0.7.0"` (three directories per node); `analysis/load.py` reads both layouts.
 - Stages, outputs and plan parameters are the author's decisions: ask before
   writing them into `benchmark.yaml`.
 - Run everything inside the pixi environment (`pixi run <cmd>` or `pixi shell`).
@@ -47,12 +50,15 @@ pipelines (scanpy, rapids) across runs and seeds, plus resource use per job.
   `ob run` goes through a filter. Same-seed replicates (non-seed noise such as
   GPU atomics) will be separate `ob run`s into separate output folders, merged in
   `analysis/`, instead of `hao_input`'s `replicate` parameter (Ben's suggestion).
-- **scanpy modules on a fork.** `pc-/nn-/cl-baseline`, and for phase logging also
-  `pc-/nn-/cl-scanpy`, pin `Hephaestus-Hammer/scanpy` (branch `baseline-options`),
-  which adds `covariance_eigh`, `--transformer`, `--n_iterations`, `--blas_threads`
+- **scanpy modules on a fork.** `pc_/cl_baseline` and `pc_/cl_scanpy` pin
+  `Hephaestus-Hammer/scanpy` (branch `baseline-options`); the kNN modules
+  (`nn_scanpy[_snn]`, `nn_baseline[_snn]`) pin its `knn-options` branch, the same
+  `knn.py` plus `--connectivities native|umap|snn`. `baseline-options` adds `covariance_eigh`, `--transformer`, `--n_iterations`, `--blas_threads`
   and load/compute/write phases to omni-scrna/scanpy, with upstream's defaults. Move them back to `omni-scrna/scanpy`
   once those are merged upstream. The fork's `knn.py` and `cluster.py` have
-  `--blas_threads` too, so every baseline stage runs with 1 BLAS thread.
+  `--blas_threads` too, so every baseline stage runs with 1 BLAS thread. The rapids
+  modules pin `Hephaestus-Hammer/rapids-singlecell` (branch `knn-weights`):
+  omni-scrna's `29b6614` plus `--output` (api 0.8) and `--connectivities`.
 - **Environment pinning.** The module environments are pixi environments
   (`[feature.data|scanpy|rapids]` in `pixi.toml`), locked in `pixi.lock`.
   `envs/<env>.yml`, which ob reads, are generated from the lock with

@@ -80,16 +80,18 @@ data -> input (hao_input) -> pca -> knn -> cluster
 | `input` | `hao_input`: `.h5ad` -> omni-scrna feature-selection format + truth labels | | |
 | `pca` | arpack, 50 PCs, float64 | covariance_eigh, 50 PCs, float64, 1 BLAS thread | covariance eigh, 50 PCs, float64 |
 | `knn` | 15 neighbours, pynndescent (approximate above 8,192 cells) | 15 neighbours, exact (sklearn brute force) | 15 neighbours, cuVS brute force (exact) |
+| `knn` connectivities | umap (`nn_scanpy`), snn (`nn_scanpy_snn`) | umap (`nn_baseline`), snn (`nn_baseline_snn`) | umap (`nn_rapids`), snn (`nn_rapids_snn`) |
 | `cluster` | Leiden (igraph, 2 iterations), resolution 1.0 | Leiden (leidenalg, until converged), resolution 1.0 | Leiden, resolution 1.0 |
 
 Every module consumes every upstream output, so implementations mix (e.g. rapids
-PCA -> baseline kNN -> scanpy Leiden): 27 combinations per size, 81 in all (8 per
-size on a CPU host). That is what attributes disagreement to a stage. The
+PCA -> baseline kNN -> scanpy Leiden): 54 combinations per size, 162 in all (16 per
+size on a CPU host). Each kNN module runs twice on the same neighbours, with UMAP
+weights and with Seurat's SNN graph (`_snn` modules; `docs/decisions.md`). That is what attributes disagreement to a stage. The
 scanpy modules run the fork above (upstream
 [omni-scrna/scanpy](https://github.com/omni-scrna/scanpy) plus options and phase
-logging), the rapids modules
+logging), the rapids modules a fork of
 [omni-scrna/rapids-singlecell](https://github.com/omni-scrna/rapids-singlecell)
-unchanged.
+that only adds `--output` (api 0.8) and `--connectivities`.
 
 Every PCA, kNN and Leiden module runs through this repo's `stage` entrypoint
 (`modules/stage.sh`), the approach of sc-brrr's `prof.sh`: the module is a
@@ -98,7 +100,7 @@ commit into `~/.cache/concordance_bench/modules`, and its script runs unchanged
 under [denet](https://github.com/btraven00/denet), which writes `denet.jsonl`
 (CPU, memory, threads, GPU) and `module.log` next to the job's outputs. denet is
 added to `envs/scanpy.yml` and `envs/rapids.yml`. A wrapper is needed because
-ob 0.7.0 runs the modules' own `-prof` entrypoints (`denet pca.py`) as
+ob (0.7.0 when it was written) runs the modules' own `-prof` entrypoints (`denet pca.py`) as
 `python3 denet pca.py`.
 
 Seeded modules (arpack PCA, pynndescent kNN, every Leiden) list seeds 0-19. The
@@ -118,7 +120,10 @@ ob run benchmark.yaml -- --profile profiles/slurm         # on the lab cluster (
 ob run benchmark.yaml -m <module>                         # dev: one module's sub-graph only
 ```
 
-Results land in `out/` (gitignored), nested by stage, module and parameters.
+Results land in `out/` (gitignored), one directory per job, `<stage>.<module>.<hash>`,
+nested inside its parent's (api 0.8; the phase 2 plans, still at 0.7, nest
+`<stage>/<module>/.<hash>`). Runs from the 0.7 plan used another layout and `-` in
+module ids: start the 0.8 runs in a fresh output folder (`--out-dir`).
 
 ```sh
 pixi run report        # every metric and figure in one file: results/report/concordance_report.html

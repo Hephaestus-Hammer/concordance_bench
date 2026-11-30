@@ -20,7 +20,7 @@ name: concordance-bench
 description: Stage-by-stage concordance of scanpy and rapids-singlecell pipelines on the Hao 2021 PBMC data
 benchmarker: "CHANGE_ME <CHANGE_ME>"
 version: "0.1.0"
-api_version: "0.7.0"
+api_version: "0.8.0"
 
 software_backend: conda
 software_environments:
@@ -69,7 +69,7 @@ stages:
     modules:
       - id: hao_input
         software_environment: scanpy
-        repository: {url: https://github.com/Hephaestus-Hammer/concordance_bench, commit: a8111fb63669668a1abbf32f1834af4f340e9473, entrypoint: hao_input}
+        repository: {url: https://github.com/Hephaestus-Hammer/concordance_bench, commit: 50040811e2b33b2e843f4be6c147bc887241febb, entrypoint: hao_input}
         parameters:
           - {replicate: [0]}
 
@@ -81,56 +81,82 @@ stages:
       - {id: loadings_tsv, path: "{name}_loadings.tsv"}
     resources: {cores: 8, mem_mb: 8000}
     modules:
-      - id: pc-scanpy
+      - id: pc_scanpy
         name: "scanpy defaults: PCA (arpack)"
         software_environment: scanpy
         repository: &stage {url: https://github.com/Hephaestus-Hammer/concordance_bench, commit: 52c8c6466e394179cb12fd63972dce27731b7ada, entrypoint: stage}
         parameters:
-          - {module: &m_scanpy "https://github.com/Hephaestus-Hammer/scanpy@fcd967dfe9e2fd78fa8099429612be0f18e858ee", script: pca.py, solver: arpack, n_components: 50, dtype: float64, random_seed: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]}
+          - {module: &m_scanpy "https://github.com/Hephaestus-Hammer/scanpy@f2dfe3701ea3450c2611ca26a775f694f13b473a", script: pca.py, solver: arpack, n_components: 50, dtype: float64, random_seed: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]}
       # The blessed baseline (README): deterministic, single-threaded BLAS. Its module is the
       # Hephaestus-Hammer/scanpy fork (branch baseline-options), which exposes covariance_eigh,
       # exact kNN and n_iterations; back to omni-scrna/scanpy once merged upstream.
-      - id: pc-baseline
+      - id: pc_baseline
         name: "Baseline: PCA (covariance_eigh, float64, 1 BLAS thread)"
         software_environment: scanpy
         repository: *stage
         parameters:
-          - {module: &m_baseline "https://github.com/Hephaestus-Hammer/scanpy@fcd967dfe9e2fd78fa8099429612be0f18e858ee", script: pca.py, solver: covariance_eigh, n_components: 50, dtype: float64, blas_threads: 1, random_seed: 0}
-      - id: pc-rapids
+          - {module: &m_baseline "https://github.com/Hephaestus-Hammer/scanpy@f2dfe3701ea3450c2611ca26a775f694f13b473a", script: pca.py, solver: covariance_eigh, n_components: 50, dtype: float64, blas_threads: 1, random_seed: 0}
+      - id: pc_rapids
         name: "rapids-singlecell PCA (covariance eigh, GPU)"
         software_environment: rapids
         requires_capabilities: [gpu]
         repository: *stage
         parameters:
-          - {module: &m_rapids "https://github.com/omni-scrna/rapids-singlecell@29b6614ca06b7aefb2d475377b5600f9dcd6fd64", script: pca.py, solver: covariance-eigh, n_components: 50, dtype: float64, random_seed: 0}
+          - {module: &m_rapids "https://github.com/Hephaestus-Hammer/rapids-singlecell@6491ffcadcd7fd394c7b2c9473a2ab12cbd68ca5", script: pca.py, solver: covariance-eigh, n_components: 50, dtype: float64, random_seed: 0}
 
   # scanpy's kNN is exact below 8,192 cells (euclidean) and pynndescent, approximate, above: so
   # approximate at every size here. rapids' is exact (cuVS brute force).
+  #
+  # Connectivities: every kNN module runs twice on the same neighbours, once with its own UMAP
+  # weights (--connectivities native, the default) and once with Seurat's SNN graph (nn_*_snn,
+  # --connectivities snn: Jaccard index of the neighbour sets, self included, pruned below 1/15,
+  # the same definition in every module). Separate modules rather than a connectivities list,
+  # so the filters' `first`/`all` keep meaning seed 0/every seed. The scanpy kNN modules pin
+  # the fork's knn-options branch, which adds --connectivities to baseline-options' knn.py.
   - id: knn
     inputs: [embedding_tsv]
     outputs:
       - {id: neighbors_h5, path: "{name}_neighbors.h5"}
     resources: {cores: 8, mem_mb: 8000}
     modules:
-      - id: nn-scanpy
+      - id: nn_scanpy
         name: "scanpy defaults: kNN (pynndescent above 8,192 cells, umap connectivities)"
         software_environment: scanpy
         repository: *stage
         parameters:
-          - {module: *m_scanpy, script: knn.py, n_neighbors: 15, flavor: umap, random_seed: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]}
-      - id: nn-baseline
+          - {module: &m_scanpy_knn "https://github.com/Hephaestus-Hammer/scanpy@fd16f19f95516148a23ea2a96592d158d2005e2a", script: knn.py, n_neighbors: 15, flavor: umap, random_seed: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]}
+      - id: nn_scanpy_snn
+        name: "scanpy defaults: kNN (pynndescent above 8,192 cells, snn connectivities)"
+        software_environment: scanpy
+        repository: *stage
+        parameters:
+          - {module: *m_scanpy_knn, script: knn.py, n_neighbors: 15, flavor: umap, connectivities: snn, random_seed: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]}
+      - id: nn_baseline
         name: "Baseline: kNN (exact, sklearn brute force, umap connectivities)"
         software_environment: scanpy
         repository: *stage
         parameters:
-          - {module: *m_baseline, script: knn.py, n_neighbors: 15, flavor: umap, transformer: sklearn, blas_threads: 1, random_seed: 0}
-      - id: nn-rapids
+          - {module: *m_scanpy_knn, script: knn.py, n_neighbors: 15, flavor: umap, transformer: sklearn, blas_threads: 1, random_seed: 0}
+      - id: nn_baseline_snn
+        name: "Baseline: kNN (exact, sklearn brute force, snn connectivities)"
+        software_environment: scanpy
+        repository: *stage
+        parameters:
+          - {module: *m_scanpy_knn, script: knn.py, n_neighbors: 15, flavor: umap, transformer: sklearn, blas_threads: 1, connectivities: snn, random_seed: 0}
+      - id: nn_rapids
         name: "rapids-singlecell kNN (cuVS brute force, GPU)"
         software_environment: rapids
         requires_capabilities: [gpu]
         repository: *stage
         parameters:
           - {module: *m_rapids, script: knn.py, n_neighbors: 15, flavor: rapids, random_seed: 0}
+      - id: nn_rapids_snn
+        name: "rapids-singlecell kNN (cuVS brute force, GPU, snn connectivities)"
+        software_environment: rapids
+        requires_capabilities: [gpu]
+        repository: *stage
+        parameters:
+          - {module: *m_rapids, script: knn.py, n_neighbors: 15, flavor: rapids, connectivities: snn, random_seed: 0}
 
   - id: cluster
     inputs: [neighbors_h5]
@@ -138,19 +164,19 @@ stages:
       - {id: clusters_tsv, path: "{name}_clusters.tsv"}
     resources: {cores: 8, mem_mb: 8000}
     modules:
-      - id: cl-scanpy
+      - id: cl_scanpy
         name: "scanpy defaults: Leiden (igraph, 2 iterations)"
         software_environment: scanpy
         repository: *stage
         parameters:
           - {module: *m_scanpy, script: cluster.py, flavor: igraph, resolution: 1.0, random_seed: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]}
-      - id: cl-baseline
+      - id: cl_baseline
         name: "Baseline: Leiden (leidenalg, until converged, undirected)"
         software_environment: scanpy
         repository: *stage
         parameters:
           - {module: *m_baseline, script: cluster.py, flavor: leidenalg, n_iterations: -1, blas_threads: 1, resolution: 1.0, random_seed: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]}
-      - id: cl-rapids
+      - id: cl_rapids
         name: "rapids-singlecell Leiden (GPU)"
         software_environment: rapids
         requires_capabilities: [gpu]

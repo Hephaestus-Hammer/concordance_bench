@@ -8,11 +8,13 @@ picks:
   input:
     hao_input: all
   pca:
-    pc-scanpy: first
-    pc-baseline: all
+    pc_scanpy: first
+    pc_baseline: all
   knn:
-    nn-scanpy: first
-    nn-baseline: all
+    nn_scanpy: first
+    nn_scanpy_snn: first
+    nn_baseline: all
+    nn_baseline_snn: all
   cluster:
-    cl-scanpy: all
-    cl-baseline: all
+    cl_scanpy: all
+    cl_baseline: all
