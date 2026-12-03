@@ -5,11 +5,11 @@
 # what attributes disagreement to a stage. Concordance itself is computed offline in analysis/.
 #
 # Modules: every PCA, kNN and Leiden module is referenced directly at its `-prof` entrypoint
-# (pca-prof, knn-prof, cluster-prof: the module's own prof-*.py), which runs the script
-# unchanged under denet and writes <output_dir>/denet.jsonl and module.log next to its outputs
-# (CPU, memory, threads, GPU). denet is in envs/scanpy.yml and envs/rapids.yml; without it the
-# -prof entrypoints run the scripts unprofiled. The plain entrypoints (pca, knn, cluster) are
-# the same scripts without the wrapper.
+# (pca-prof, knn-prof, cluster-prof: `denet --json [--gpu] run <script>` in the module's
+# omnibenchmark.yaml), which runs the script unchanged under denet; the JSONL trace (CPU,
+# memory, threads, GPU) goes to stdout, so it lands in the job's log, out/.logs/<rule>.log.
+# Launcher entrypoints need ob with omnibenchmark#443 (pixi.toml pins it); denet is in every
+# module env. The plain entrypoints (pca, knn, cluster) are the same scripts without denet.
 #
 # Seeds: modules that use their seed (arpack PCA, pynndescent kNN, every Leiden) list seeds
 # 0-19; seed 0 comes first. Lists expand as a grid across stages, so run through a filter:
@@ -85,24 +85,24 @@ stages:
       - id: pc_scanpy
         name: "scanpy defaults: PCA (arpack)"
         software_environment: scanpy
-        repository: &scanpy_pca {url: https://github.com/Hephaestus-Hammer/scanpy, commit: d15e92f22b3f4b34e42d2a2a9072afe334e3ddea, entrypoint: pca-prof}
+        repository: &scanpy_pca {url: https://github.com/Hephaestus-Hammer/scanpy, commit: df1ff1bc3ca8a2945546a182923d7e40ebb03657, entrypoint: pca-prof}
         parameters:
           - {solver: arpack, n_components: 50, dtype: float64, random_seed: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]}
       # The blessed baseline (README): deterministic, single-threaded BLAS. Its module is the
-      # Hephaestus-Hammer/scanpy fork (branch prof-entrypoints: baseline-options, knn-options and
-      # the -prof entrypoints), which exposes covariance_eigh, exact kNN and n_iterations; back to
-      # omni-scrna/scanpy once merged upstream.
+      # Hephaestus-Hammer/scanpy fork (branch bench-0.8: baseline-options, knn-options, pca_solvers
+      # and profiling), which exposes covariance_eigh, exact kNN and n_iterations; back to
+      # omni-scrna/scanpy once merged upstream. covariance_eigh is deterministic: no random_seed.
       - id: pc_baseline
         name: "Baseline: PCA (covariance_eigh, float64, 1 BLAS thread)"
         software_environment: scanpy
         repository: *scanpy_pca
         parameters:
-          - {solver: covariance_eigh, n_components: 50, dtype: float64, blas_threads: 1, random_seed: 0}
+          - {solver: covariance_eigh, n_components: 50, dtype: float64, blas_threads: 1}
       - id: pc_rapids
         name: "rapids-singlecell PCA (covariance eigh, GPU)"
         software_environment: rapids
         requires_capabilities: [gpu]
-        repository: &rapids_pca {url: https://github.com/Hephaestus-Hammer/rapids-singlecell, commit: 9f55500828133d794a2d842825ecb46af34f8458, entrypoint: pca-prof}
+        repository: &rapids_pca {url: https://github.com/Hephaestus-Hammer/rapids-singlecell, commit: 085ded9c7035b6db152d60d356ca3f05b27d21d7, entrypoint: pca-prof}
         parameters:
           - {solver: covariance-eigh, n_components: 50, dtype: float64, random_seed: 0}
 
@@ -123,7 +123,7 @@ stages:
       - id: nn_scanpy
         name: "scanpy defaults: kNN (pynndescent above 8,192 cells, umap connectivities)"
         software_environment: scanpy
-        repository: &scanpy_knn {url: https://github.com/Hephaestus-Hammer/scanpy, commit: d15e92f22b3f4b34e42d2a2a9072afe334e3ddea, entrypoint: knn-prof}
+        repository: &scanpy_knn {url: https://github.com/Hephaestus-Hammer/scanpy, commit: df1ff1bc3ca8a2945546a182923d7e40ebb03657, entrypoint: knn-prof}
         parameters:
           - {n_neighbors: 15, flavor: umap, random_seed: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]}
       - id: nn_scanpy_snn
@@ -148,7 +148,7 @@ stages:
         name: "rapids-singlecell kNN (cuVS brute force, GPU)"
         software_environment: rapids
         requires_capabilities: [gpu]
-        repository: &rapids_knn {url: https://github.com/Hephaestus-Hammer/rapids-singlecell, commit: 9f55500828133d794a2d842825ecb46af34f8458, entrypoint: knn-prof}
+        repository: &rapids_knn {url: https://github.com/Hephaestus-Hammer/rapids-singlecell, commit: 085ded9c7035b6db152d60d356ca3f05b27d21d7, entrypoint: knn-prof}
         parameters:
           - {n_neighbors: 15, flavor: rapids, random_seed: 0}
       - id: nn_rapids_snn
@@ -168,7 +168,7 @@ stages:
       - id: cl_scanpy
         name: "scanpy defaults: Leiden (igraph, 2 iterations)"
         software_environment: scanpy
-        repository: &scanpy_cluster {url: https://github.com/Hephaestus-Hammer/scanpy, commit: d15e92f22b3f4b34e42d2a2a9072afe334e3ddea, entrypoint: cluster-prof}
+        repository: &scanpy_cluster {url: https://github.com/Hephaestus-Hammer/scanpy, commit: df1ff1bc3ca8a2945546a182923d7e40ebb03657, entrypoint: cluster-prof}
         parameters:
           - {flavor: igraph, resolution: 1.0, random_seed: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]}
       - id: cl_baseline
@@ -181,6 +181,6 @@ stages:
         name: "rapids-singlecell Leiden (GPU)"
         software_environment: rapids
         requires_capabilities: [gpu]
-        repository: &rapids_cluster {url: https://github.com/Hephaestus-Hammer/rapids-singlecell, commit: 9f55500828133d794a2d842825ecb46af34f8458, entrypoint: cluster-prof}
+        repository: &rapids_cluster {url: https://github.com/Hephaestus-Hammer/rapids-singlecell, commit: 085ded9c7035b6db152d60d356ca3f05b27d21d7, entrypoint: cluster-prof}
         parameters:
           - {method: rapids-leiden, resolution: 1.0, random_seed: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]}

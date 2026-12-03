@@ -7,7 +7,7 @@ picks:
     '*': all
   pca:
     pc-randomized:
-    - fb5f6cb8
+    - 98c7782b
   knn:
     nn-scanpy-mt:
     - 376dd9bd

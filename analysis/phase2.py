@@ -944,8 +944,8 @@ def traces(rt, runs, bounds):
     for (d, stage, module), g in t.groupby(["dataset", "stage", "module"]):
         g = g[g["cells"] == g["cells"].max()]
         r = g.iloc[int(np.argmin((g["s"] - g["s"].median()).abs().to_numpy()))]
-        path = Path(r["dir"]) / "denet.jsonl"
-        tr = prof.load_denet(path) if path.exists() else None
+        path = rs.trace_path(r["dir"])
+        tr = prof.load_denet(path) if path is not None else None
         if not tr or not tr["samples"]:
             continue
         for smp in tr["samples"]:

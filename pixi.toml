@@ -24,7 +24,9 @@ nbclient = "*"
 nbformat = "*"
 
 [pypi-dependencies]
-omnibenchmark = "==0.8.0"              # the `ob` CLI; pinned because its CLI changes between releases
+# the `ob` CLI, pinned because its CLI changes between releases: 0.8.0 plus omnibenchmark#443
+# (launcher entrypoints, `denet --json run x.py`); back to a release once #443 is in one
+omnibenchmark = { git = "https://github.com/omnibenchmark/omnibenchmark.git", rev = "bc6f9e3a0bc530a5ab47a31421aa54011eb2a0a0" }
 snakemake-executor-plugin-slurm = "*"  # for profiles/slurm
 # analysis/resources.py: denet traces and per-phase attribution (obkit.prof); the fork until it is upstream
 obkit = { git = "https://github.com/Hephaestus-Hammer/obkit.git", rev = "ce93f57f807e70ee7f4ab021c54d99e08346efd4", subdirectory = "python" }
@@ -76,9 +78,10 @@ obkit = ">=0.0.3, <0.0.4"
 
 [feature.rapids]
 channels = ["conda-forge"]
-[feature.rapids.dependencies]   # omni-scrna/rapids-singlecell@29b6614 envs/rapids-singlecell.yml, plus denet
+[feature.rapids.dependencies]   # Hephaestus-Hammer/rapids-singlecell bench-0.8 envs/rapids-singlecell.yml, plus denet
 python = ">=3.13,<3.14"
 polars = ">=1,<2"
+python-igraph = ">=0.11,<2"   # knn --connectivities snn (igraph's Jaccard index)
 denet = "==0.10.3"
 pip = "*"
 [feature.rapids.pypi-dependencies]
@@ -101,13 +104,15 @@ denet = "==0.10.3"
 
 [feature.brisc]
 channels = ["conda-forge"]
-[feature.brisc.dependencies]   # omni-scrna/brisc@70420ca: brisc from conda-forge (MKL BLAS, its R packages), plus denet
+[feature.brisc.dependencies]   # Hephaestus-Hammer/brisc bench-0.8 (omni-scrna/brisc@70420ca + knn-connectivities): brisc from conda-forge (MKL BLAS, its R packages), plus denet
 python = "3.12.*"
 brisc = "==0.2.6"
 h5py = "*"
 pandas = "*"
 polars = "*"
 scipy = "*"
+python-igraph = ">=0.11,<2"   # knn --connectivities snn
+umap-learn = ">=0.5.4,<0.7"   # knn --connectivities umap
 denet = "==0.10.3"
 [feature.brisc.pypi-dependencies]
 obkit = ">=0.0.3, <0.0.4"

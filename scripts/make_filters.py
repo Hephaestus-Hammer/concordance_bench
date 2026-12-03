@@ -56,7 +56,7 @@ SLICES = {
         "cluster": {"cl-baseline": seed0},
     },
     "slice-pca": {
-        "pca": {m: ALL for m in ("pc-baseline", "pc-scanpy", "pc-randomized", "pc-lanczos", "pc-rapids",
+        "pca": {m: ALL for m in ("pc-baseline", "pc-scanpy", "pc-randomized", "pc-rapids",
                                  "pc-rapids-randomized", "pc-rapids-lanczos", "pc-rapids-jacobi", "pc-seurat",
                                  "pc-brisc")},
         "knn": {"nn-baseline": ALL},

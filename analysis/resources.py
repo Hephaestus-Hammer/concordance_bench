@@ -1,7 +1,10 @@
 """Runtime, cores and memory per job, and per phase where the module logs phases.
 
-denet: each module's `-prof` entrypoint (the forks' prof-*.py) runs its script under
-denet and writes <output_dir>/denet.jsonl next to the outputs. Modules
+denet: each module's `-prof` entrypoint (`denet --json run <script>`) runs its script
+under denet, which prints the JSONL trace to stdout: it lands in the job's ob log,
+out/.logs/<rule>.log, mixed with the module's own output (load_denet skips non-JSON
+lines). trace_path() finds that log from the Snakefile; runs made with the older
+prof-*.py wrappers have <output_dir>/denet.jsonl instead, which is used first. Modules
 that use obkit's logger also write <output_dir>/obkit-events.jsonl: start and end
 records for named phases (load, compute, write, ...). Parsing and the join of the two
 are obkit.prof's (installed from the Hephaestus-Hammer/obkit fork, see pixi.toml):
@@ -24,7 +27,9 @@ Every job is a fresh process, so one-off costs such as numba compiling pynndesce
 phase that triggers them.
 """
 
+import re
 import warnings
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
@@ -60,13 +65,44 @@ def read_performance(path):
             "t0_ms": np.nan}
 
 
+_RULE_LOG = re.compile(r'^    benchmark:\n        "([^"]+)"\n    log:\n        "([^"]+)"', re.M)
+
+
+def _out_root(node_dir):
+    """The ob output directory a node directory is in: the nearest parent with a Snakefile."""
+    for d in [node_dir, *node_dir.parents]:
+        if (d / "Snakefile").is_file():
+            return d
+    return None
+
+
+@lru_cache(maxsize=None)
+def _job_logs(root):
+    """{node directory: its job's log} from root/Snakefile: each rule's benchmark file sits
+    in its node directory, next to which ob names the rule's log."""
+    text = (root / "Snakefile").read_text()
+    return {(root / bench).parent.resolve(): root / log for bench, log in _RULE_LOG.findall(text)}
+
+
+def trace_path(node_dir):
+    """The denet trace of the job that wrote node_dir, or None: <node_dir>/denet.jsonl
+    (the old prof-*.py wrappers), else the job's ob log (`denet --json run`)."""
+    node_dir = Path(node_dir).resolve()
+    if (node_dir / "denet.jsonl").is_file():
+        return node_dir / "denet.jsonl"
+    root = _out_root(node_dir)
+    log = _job_logs(root).get(node_dir) if root else None
+    return log if log is not None and log.is_file() else None
+
+
 def read_denet(path):
-    """(trace, summary dict, series DataFrame) for one denet trace, or (None, None, None)."""
-    path = Path(path)
-    if not path.exists():
+    """(trace, summary dict, series DataFrame) for one denet trace (a JSONL file, or a job
+    log with the trace among other lines), or (None, None, None)."""
+    if path is None or not Path(path).exists():
         return None, None, None
+    path = Path(path)
     trace = prof.load_denet(path)
-    if trace is None:
+    if trace is None or not trace["samples"]:  # a job log without a trace (a plain entrypoint)
         return None, None, None
     tot = prof.summarise(trace)
     d = pd.DataFrame(trace["samples"])
@@ -128,7 +164,7 @@ def runtimes(df):
         if node_dir in seen:
             continue
         seen.add(node_dir)
-        trace, rec, ser = read_denet(node_dir / "denet.jsonl")
+        trace, rec, ser = read_denet(trace_path(node_dir))
         if rec is None:
             rec = read_performance(node_dir / "performance.txt")
         if rec is None:

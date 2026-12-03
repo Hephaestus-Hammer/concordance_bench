@@ -7,7 +7,7 @@ picks:
     '*': all
   pca:
     pc-baseline:
-    - 6d838dd1
+    - aa6a8354
   knn:
     nn-baseline:
     - 16fef549

@@ -40,13 +40,15 @@ Plan file: `benchmark-phase2.yaml`. Module ids in brackets.
 
 | Stage | Exact | Approximate, seeded (5 seeds) |
 |---|---|---|
-| PCA | covariance-eigh: CPU baseline [pc-baseline], GPU [pc-rapids]; Jacobi, GPU, dense input [pc-rapids-jacobi] | arpack, scanpy's default [pc-scanpy]; **randomized** CPU [pc-randomized] and GPU [pc-rapids-randomized]; **Lanczos** CPU [pc-lanczos] and GPU [pc-rapids-lanczos] |
+| PCA | covariance-eigh: CPU baseline [pc-baseline], GPU [pc-rapids]; Jacobi, GPU, dense input [pc-rapids-jacobi] | arpack, scanpy's default [pc-scanpy]; **randomized** CPU [pc-randomized, dense input] and GPU [pc-rapids-randomized]; **Lanczos** GPU [pc-rapids-lanczos] |
 | kNN | sklearn brute force, CPU [nn-baseline]; cuVS brute force, GPU [nn-rapids] | pynndescent on 1 thread, scanpy's default [nn-scanpy]; **pynndescent on 8 threads** [nn-scanpy-mt] |
 | Leiden | — | leidenalg [cl-baseline], igraph [cl-scanpy], cuGraph [cl-rapids], each at **resolutions 0.05, 0.2, 0.5, 1, 2** |
 
-Every approximate PCA method has a CPU and a GPU implementation, so CPU against GPU is
-compared method for method. The CPU randomized and Lanczos solvers are new in the fork
-(patch 1): scanpy used to turn `randomized` into arpack silently on sparse input.
+Randomized PCA has a CPU and a GPU implementation, so CPU against GPU is compared method
+for method; Lanczos is GPU only. The CPU randomized solver is sklearn's through
+sc.pp.pca on dense input (the fork's `pca_solvers`): on sparse input scanpy used to turn
+`randomized` into arpack silently. (The fork's hand-written CPU randomized and Lanczos
+solvers, patch 1 below, were dropped for library code on 03/12: `docs/decisions.md`.)
 
 Hypothesis for PCA: Phase 1 saw no variability because every solver was exact, not
 because PCA cannot vary. Ben's deck shows two exact solvers differing by up to 0.098 ARI

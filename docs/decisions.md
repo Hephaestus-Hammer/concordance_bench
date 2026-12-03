@@ -160,3 +160,25 @@ cuML, cuGraph and CuPy to the versions 0.18.1 resolves (26.10 / 14.2 in the firs
 lock), which do the actual work. GPU results from before the switch (0.16.1) are
 therefore not mixed with later ones.
 
+## Profiling as `denet --json run`, modules on `bench-0.8` (decided 03/12)
+
+omnibenchmark#443 lets an entrypoint start with a launcher command, so each fork's `-prof`
+entrypoint is now `denet --json run <script>` (rapids adds `--gpu`) and the `prof-*.py`
+wrappers and `src/prof.py` are gone. denet's flags go before `run`; `denet <script>`
+fails (`unrecognized subcommand`), tested under ob from #443. The trace goes to stdout,
+hence to the job's log, because a launcher cannot name a per-job file: ob quotes
+`$OUTPUT_DIR` in it, and a relative path lands in the module checkout that all jobs at a
+commit share. `analysis/resources.trace_path()` maps a node to its log through the
+Snakefile. Lost against the wrappers: the per-job cold compilation caches
+(`PROF_CACHE`) and `module.log`.
+
+ob is pinned to #443's head (`bc6f9e3`, 0.8.0.post10) until it is released. Each fork's
+`bench-0.8` branch merges the branches the plans need, with the profiling: scanpy
+`df1ff1b`, rapids `085ded9`, Seurat `0ebca72`, brisc `9ad6b5c`. With `pca_solvers`
+(library PCA only): `covariance_eigh` takes no `--random_seed` (dropped from
+pc_baseline / pc-baseline), scanpy's `randomized` needs `--dense true` (added to
+pc-randomized), and pc-lanczos is dropped (scanpy has no Lanczos solver; rapids'
+pc-rapids-lanczos stays). rapids and brisc envs gain `python-igraph` (kNN SNN through
+igraph), brisc `umap-learn`; `envs/brisc.yml` and `envs/seurat.yml` are now generated
+from the lock like the others. Phase 2 filters regenerated.
+

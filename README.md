@@ -94,15 +94,13 @@ logging), the rapids modules a fork of
 that adds `--output` (api 0.8), `--connectivities` and the profiled entrypoints.
 
 The plans reference every PCA, kNN and Leiden module at its profiled entrypoint
-(`pca-prof`, `knn-prof`, `cluster-prof`). Each fork has a `prof-<script>.py` per
-script that runs it unchanged under [denet](https://github.com/btraven00/denet), which
-writes `denet.jsonl` (CPU, memory, threads, GPU) and `module.log` next to the job's
-outputs; each job starts with cold compilation caches (`PROF_CACHE=warm` keeps the
-shared ones). denet is in `envs/scanpy.yml`, `envs/rapids.yml` and `envs/seurat.yml`;
-without it the `-prof` entrypoints run the scripts unprofiled, and the plain entrypoints
-(`pca`, `knn`, `cluster`) are the same scripts without the wrapper. obkit, which logs
-phases, is optional in the scripts too. (upstream's `pca-prof: denet pca.py` names a
-command, which ob runs as `python3 denet pca.py`; an entrypoint has to be a file.)
+(`pca-prof`, `knn-prof`, `cluster-prof`), which each fork's `omnibenchmark.yaml` defines
+as `denet --json run <script>` (`--gpu` too for rapids): the script runs unchanged under
+[denet](https://github.com/btraven00/denet), whose JSONL trace (CPU, memory, threads,
+GPU) goes to stdout and so into the job's log, `out/.logs/<rule>.log`. ob runs such
+launcher entrypoints from omnibenchmark#443, so `pixi.toml` pins ob to that commit
+(0.8.0.post10) until it is released. denet is in every module env; the plain entrypoints
+(`pca`, `knn`, `cluster`) are the same scripts without denet.
 
 Seeded modules (arpack PCA, pynndescent kNN, every Leiden) list seeds 0-19. The
 noise floor is measured one stage at a time: `filters/noise-*.yaml` vary one
@@ -147,7 +145,7 @@ over time. Where a module logs phases with obkit's logger (`obkit-events.jsonl`)
 it also splits each job into those phases (load, compute, write, ...) plus the
 unphased start-up and imports, with wall time and cores used per phase
 (`concordance_runtime_phases.tsv`). It reads each job's denet trace
-(`denet.jsonl`, see below) with `obkit.prof` and falls back to the
+(in the job's log, see above) with `obkit.prof` and falls back to the
 `performance.txt` ob writes next to every job; Snakemake samples that sparsely
 after a job's first 15 s, so its CPU time and memory are lower bounds.
 The data stage downloads from Hugging Face, so the host running it needs network
