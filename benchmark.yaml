@@ -108,12 +108,6 @@ stages:
 
   # scanpy's kNN is exact below 8,192 cells (euclidean) and pynndescent, approximate, above: so
   # approximate at every size here. rapids' is exact (cuVS brute force).
-  #
-  # Connectivities: every kNN module runs twice on the same neighbours, once with its own UMAP
-  # weights (--connectivities native, the default) and once with Seurat's SNN graph (nn_*_snn,
-  # --connectivities snn: Jaccard index of the neighbour sets, self included, pruned below 1/15,
-  # the same definition in every module). Separate modules rather than a connectivities list,
-  # so the filters' `first`/`all` keep meaning seed 0/every seed.
   - id: knn
     inputs: [embedding_tsv]
     outputs:
@@ -121,29 +115,17 @@ stages:
     resources: {cores: 8, mem_mb: 8000}
     modules:
       - id: nn_scanpy
-        name: "scanpy defaults: kNN (pynndescent above 8,192 cells, umap connectivities)"
+        name: "scanpy defaults: kNN (pynndescent above 8,192 cells)"
         software_environment: scanpy
         repository: &scanpy_knn {url: https://github.com/Hephaestus-Hammer/scanpy, commit: df1ff1bc3ca8a2945546a182923d7e40ebb03657, entrypoint: knn-prof}
         parameters:
           - {n_neighbors: 15, flavor: umap, random_seed: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]}
-      - id: nn_scanpy_snn
-        name: "scanpy defaults: kNN (pynndescent above 8,192 cells, snn connectivities)"
-        software_environment: scanpy
-        repository: *scanpy_knn
-        parameters:
-          - {n_neighbors: 15, flavor: umap, connectivities: snn, random_seed: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]}
       - id: nn_baseline
-        name: "Baseline: kNN (exact, sklearn brute force, umap connectivities)"
+        name: "Baseline: kNN (exact, sklearn brute force)"
         software_environment: scanpy
         repository: *scanpy_knn
         parameters:
           - {n_neighbors: 15, flavor: umap, transformer: sklearn, blas_threads: 1, random_seed: 0}
-      - id: nn_baseline_snn
-        name: "Baseline: kNN (exact, sklearn brute force, snn connectivities)"
-        software_environment: scanpy
-        repository: *scanpy_knn
-        parameters:
-          - {n_neighbors: 15, flavor: umap, transformer: sklearn, blas_threads: 1, connectivities: snn, random_seed: 0}
       - id: nn_rapids
         name: "rapids-singlecell kNN (cuVS brute force, GPU)"
         software_environment: rapids
@@ -151,13 +133,6 @@ stages:
         repository: &rapids_knn {url: https://github.com/Hephaestus-Hammer/rapids-singlecell, commit: 085ded9c7035b6db152d60d356ca3f05b27d21d7, entrypoint: knn-prof}
         parameters:
           - {n_neighbors: 15, flavor: rapids, random_seed: 0}
-      - id: nn_rapids_snn
-        name: "rapids-singlecell kNN (cuVS brute force, GPU, snn connectivities)"
-        software_environment: rapids
-        requires_capabilities: [gpu]
-        repository: *rapids_knn
-        parameters:
-          - {n_neighbors: 15, flavor: rapids, connectivities: snn, random_seed: 0}
 
   - id: cluster
     inputs: [neighbors_h5]

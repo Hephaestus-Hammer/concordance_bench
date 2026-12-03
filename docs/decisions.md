@@ -16,7 +16,7 @@ run now: `omni-scrna/scanpy@b98b70b`'s code paths, through the
 | PCA | solver | `arpack` | `covariance_eigh` | Direct method: no iterations, tolerance or random start, so the seed has no effect. `arpack` is iterative and seed-dependent. |
 | PCA | dtype | float64 (set in the plan) | float64 | |
 | kNN | search | exact below 8,192 cells, pynndescent (approximate) above | exact (brute force) at every size | The switch is silent. All three sizes in the plan (10k, 50k, 100k) are above it, so the scanpy-defaults kNN is approximate everywhere. |
-| kNN | connectivities | `umap` | `umap`, and `snn` in the `_snn` modules | Deterministic once the neighbours are fixed. `snn`: see *kNN connectivities* below. |
+| kNN | connectivities | `umap` | `umap` | Deterministic once the neighbours are fixed. |
 | Leiden | implementation | igraph | leidenalg | Reproducible per seed; avoids igraph's `n_iterations=-1` bug. |
 | Leiden | iterations | 2 | `-1` (until converged) | |
 | Leiden | graph | undirected | undirected | Like the GPU implementation. |
@@ -47,7 +47,12 @@ Checked against the pinned commits.
   `omni-scrna/scanpy`; `knn.py` and `cluster.py` have no thread setting. Added to
   both in the fork (`fcd967d`); the baseline uses 1 in every stage.
 
-## kNN connectivities (decided 30/11)
+## kNN connectivities (decided 30/11, shelved 03/12)
+
+**Shelved on 03/12:** the `_snn` modules are out of `benchmark.yaml` and its filters. The
+SNN weights were the forks' additions, not the libraries' own (native) implementations.
+The forks keep `--connectivities` (default `native`, what every module now runs). The
+record below is kept for when this comes back.
 
 Every kNN module runs twice on the same neighbours: with its own UMAP weights
 (`--connectivities native`, the default; `nn_scanpy`, `nn_baseline`, `nn_rapids`) and

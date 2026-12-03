@@ -80,13 +80,11 @@ data -> input (hao_input) -> pca -> knn -> cluster
 | `input` | `hao_input`: `.h5ad` -> omni-scrna feature-selection format + truth labels | | |
 | `pca` | arpack, 50 PCs, float64 | covariance_eigh, 50 PCs, float64, 1 BLAS thread | covariance eigh, 50 PCs, float64 |
 | `knn` | 15 neighbours, pynndescent (approximate above 8,192 cells) | 15 neighbours, exact (sklearn brute force) | 15 neighbours, cuVS brute force (exact) |
-| `knn` connectivities | umap (`nn_scanpy`), snn (`nn_scanpy_snn`) | umap (`nn_baseline`), snn (`nn_baseline_snn`) | umap (`nn_rapids`), snn (`nn_rapids_snn`) |
 | `cluster` | Leiden (igraph, 2 iterations), resolution 1.0 | Leiden (leidenalg, until converged), resolution 1.0 | Leiden, resolution 1.0 |
 
 Every module consumes every upstream output, so implementations mix (e.g. rapids
-PCA -> baseline kNN -> scanpy Leiden): 54 combinations per size, 162 in all (16 per
-size on a CPU host). Each kNN module runs twice on the same neighbours, with UMAP
-weights and with Seurat's SNN graph (`_snn` modules; `docs/decisions.md`). That is what attributes disagreement to a stage. The
+PCA -> baseline kNN -> scanpy Leiden): 27 combinations per size, 81 in all (8 per
+size on a CPU host). That is what attributes disagreement to a stage. The
 scanpy modules run the fork above (upstream
 [omni-scrna/scanpy](https://github.com/omni-scrna/scanpy) plus options and phase
 logging), the rapids modules a fork of

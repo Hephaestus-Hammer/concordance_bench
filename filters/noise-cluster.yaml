@@ -12,9 +12,7 @@ picks:
     pc_baseline: all
   knn:
     nn_scanpy: first
-    nn_scanpy_snn: first
     nn_baseline: all
-    nn_baseline_snn: all
   cluster:
     cl_scanpy: all
     cl_baseline: all

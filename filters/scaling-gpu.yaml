@@ -13,11 +13,8 @@ picks:
     pc_rapids: all
   knn:
     nn_scanpy: first
-    nn_scanpy_snn: first
     nn_baseline: all
-    nn_baseline_snn: all
     nn_rapids: all
-    nn_rapids_snn: all
   cluster:
     cl_scanpy: first
     cl_baseline: first
