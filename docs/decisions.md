@@ -21,7 +21,7 @@ run now: `omni-scrna/scanpy@b98b70b`'s code paths, through the
 | Leiden | iterations | 2 | `-1` (until converged) | |
 | Leiden | graph | undirected | undirected | Like the GPU implementation. |
 | Leiden | resolution | 1.0 | 1.0 | |
-| Leiden | seeds | 0 | 0–19 | Different seeds reach different, equally valid partitions; seed-to-seed agreement is the noise floor. |
+| Leiden | seeds | 0 | 0–4 | Different seeds reach different, equally valid partitions; seed-to-seed agreement is the noise floor. |
 | All | BLAS threads | inherited from Snakemake (`OMP_NUM_THREADS` = rule threads) | 1 | Multithreaded reductions can change results in the last bits between runs. |
 | All | versions | exact builds (`pixi.lock`, `envs/` generated) | exact builds | Same lock for every module, CPU and GPU. |
 
@@ -187,3 +187,8 @@ pc-rapids-lanczos stays). rapids and brisc envs gain `python-igraph` (kNN SNN th
 igraph), brisc `umap-learn`; `envs/brisc.yml` and `envs/seurat.yml` are now generated
 from the lock like the others. Phase 2 filters regenerated.
 
+## Seeds: 5 instead of 20 (decided 04/12)
+
+Every seeded module in `benchmark.yaml` (arpack PCA, pynndescent kNN, every Leiden) lists
+seeds 0-4 instead of 0-19: the 20-seed plan was estimated at 45 days on one GPU node.
+Seed 0 still comes first, so `first` in the filters is unchanged.

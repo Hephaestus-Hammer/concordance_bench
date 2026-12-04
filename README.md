@@ -20,7 +20,7 @@ flowchart LR
     data[("Hao 2021<br/>log-normalised,<br/>2,000 HVGs")] --> pca
     pca["<b>PCA</b><br/>covariance_eigh<br/>50 PCs · float64"] --> knn
     knn["<b>kNN graph</b><br/>exact (brute force)<br/>k = 15 · UMAP weights"] --> leiden
-    leiden["<b>Leiden</b><br/>leidenalg · undirected<br/>until converged · γ = 1<br/>seeds 0–19"]
+    leiden["<b>Leiden</b><br/>leidenalg · undirected<br/>until converged · γ = 1<br/>seeds 0–4"]
 ```
 
 | Stage | Setting | Why |
@@ -31,7 +31,7 @@ flowchart LR
 | All | single-threaded BLAS, versions pinned | Multithreaded reductions can change results in the last bits between runs. |
 
 Leiden is a randomised heuristic: different seeds reach different, equally valid
-partitions. The baseline is therefore run over 20 seeds, and the **seed-to-seed
+partitions. The baseline is therefore run over 5 seeds, and the **seed-to-seed
 agreement is the noise floor** against which other pipelines (scanpy defaults,
 rapids-singlecell, other kNN libraries and builds) are judged.
 
@@ -100,7 +100,7 @@ launcher entrypoints from omnibenchmark#443, so `pixi.toml` pins ob to that comm
 (0.8.0.post10) until it is released. denet is in every module env; the plain entrypoints
 (`pca`, `knn`, `cluster`) are the same scripts without denet.
 
-Seeded modules (arpack PCA, pynndescent kNN, every Leiden) list seeds 0-19. The
+Seeded modules (arpack PCA, pynndescent kNN, every Leiden) list seeds 0-4. The
 noise floor is measured one stage at a time: `filters/noise-*.yaml` vary one
 stage's seed while every other stage stays at seed 0. Always run through a
 filter: without one, the seed lists expand against each other.

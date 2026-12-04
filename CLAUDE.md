@@ -44,7 +44,7 @@ pipelines (scanpy, rapids) across runs and seeds, plus resource use per job.
 
 ## Open questions
 
-- **Seeds (decided 27/10).** Seeded modules list `random_seed` 0-19 (seed 0
+- **Seeds (decided 27/10).** Seeded modules list `random_seed` 0-4 (seed 0
   first); the noise floor is measured one stage at a time through
   `filters/noise-*.yaml` (`all` on one stage, `first` elsewhere). Matched seeds
   across stages are not needed: a seed number means nothing across stages. Every

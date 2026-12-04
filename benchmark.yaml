@@ -12,7 +12,7 @@
 # module env. The plain entrypoints (pca, knn, cluster) are the same scripts without denet.
 #
 # Seeds: modules that use their seed (arpack PCA, pynndescent kNN, every Leiden) list seeds
-# 0-19; seed 0 comes first. Lists expand as a grid across stages, so run through a filter:
+# 0-4; seed 0 comes first. Lists expand as a grid across stages, so run through a filter:
 # `first` keeps seed 0 for a module, `all` keeps every seed. filters/noise-*.yaml vary one
 # stage's seed at a time; the other filters keep seed 0 everywhere. Modules that ignore the
 # seed (covariance_eigh PCA, exact kNN) keep a single seed 0.
@@ -87,7 +87,7 @@ stages:
         software_environment: scanpy
         repository: &scanpy_pca {url: https://github.com/Hephaestus-Hammer/scanpy, commit: df1ff1bc3ca8a2945546a182923d7e40ebb03657, entrypoint: pca-prof}
         parameters:
-          - {solver: arpack, n_components: 50, dtype: float64, random_seed: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]}
+          - {solver: arpack, n_components: 50, dtype: float64, random_seed: [0, 1, 2, 3, 4]}
       # The blessed baseline (README): deterministic, single-threaded BLAS. Its module is the
       # Hephaestus-Hammer/scanpy fork (branch bench-0.8: baseline-options, knn-options, pca_solvers
       # and profiling), which exposes covariance_eigh, exact kNN and n_iterations; back to
@@ -119,7 +119,7 @@ stages:
         software_environment: scanpy
         repository: &scanpy_knn {url: https://github.com/Hephaestus-Hammer/scanpy, commit: df1ff1bc3ca8a2945546a182923d7e40ebb03657, entrypoint: knn-prof}
         parameters:
-          - {n_neighbors: 15, flavor: umap, random_seed: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]}
+          - {n_neighbors: 15, flavor: umap, random_seed: [0, 1, 2, 3, 4]}
       - id: nn_baseline
         name: "Baseline: kNN (exact, sklearn brute force)"
         software_environment: scanpy
@@ -145,17 +145,17 @@ stages:
         software_environment: scanpy
         repository: &scanpy_cluster {url: https://github.com/Hephaestus-Hammer/scanpy, commit: df1ff1bc3ca8a2945546a182923d7e40ebb03657, entrypoint: cluster-prof}
         parameters:
-          - {flavor: igraph, resolution: 1.0, random_seed: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]}
+          - {flavor: igraph, resolution: 1.0, random_seed: [0, 1, 2, 3, 4]}
       - id: cl_baseline
         name: "Baseline: Leiden (leidenalg, until converged, undirected)"
         software_environment: scanpy
         repository: *scanpy_cluster
         parameters:
-          - {flavor: leidenalg, n_iterations: -1, blas_threads: 1, resolution: 1.0, random_seed: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]}
+          - {flavor: leidenalg, n_iterations: -1, blas_threads: 1, resolution: 1.0, random_seed: [0, 1, 2, 3, 4]}
       - id: cl_rapids
         name: "rapids-singlecell Leiden (GPU)"
         software_environment: rapids
         requires_capabilities: [gpu]
         repository: &rapids_cluster {url: https://github.com/Hephaestus-Hammer/rapids-singlecell, commit: 085ded9c7035b6db152d60d356ca3f05b27d21d7, entrypoint: cluster-prof}
         parameters:
-          - {method: rapids-leiden, resolution: 1.0, random_seed: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]}
+          - {method: rapids-leiden, resolution: 1.0, random_seed: [0, 1, 2, 3, 4]}
