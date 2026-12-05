@@ -1,5 +1,5 @@
-# obfilter: seed noise of kNN (pynndescent): 20 kNN seeds on seed-0 PCA, seed 0 Leiden.
-# All sizes, CPU modules. `all` = seeds 0-19, `first` = seed 0.
+# obfilter: seed noise of kNN (pynndescent): 5 kNN seeds on seed-0 PCA, seed 0 Leiden.
+# All sizes, CPU modules. `all` = seeds 0-4, `first` = seed 0.
 picks:
   data:
     hao2021_10k: all
@@ -9,10 +9,13 @@ picks:
     hao_input: all
   pca:
     pc_scanpy: first
+    pc_brisc: first
     pc_baseline: all
   knn:
     nn_scanpy: all
+    nn_brisc: all
     nn_baseline: all
   cluster:
     cl_scanpy: first
+    cl_brisc: first
     cl_baseline: first

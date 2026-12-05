@@ -1,7 +1,7 @@
-# obfilter: seed noise of rapids Leiden: 20 cl_rapids seeds on seed-0 PCA and kNN.
+# obfilter: seed noise of rapids Leiden: 5 cl_rapids seeds on seed-0 PCA and kNN.
 # All sizes, every PCA and kNN module (the upstreams of noise-cluster.yaml plus rapids), GPU host.
 # noise-cluster.yaml leaves the rapids modules out so it can run on a CPU host; this is its GPU
-# counterpart. `all` = seeds 0-19, `first` = seed 0.
+# counterpart. `all` = seeds 0-4, `first` = seed 0.
 picks:
   data:
     hao2021_10k: all
@@ -11,10 +11,12 @@ picks:
     hao_input: all
   pca:
     pc_scanpy: first
+    pc_brisc: first
     pc_baseline: all
     pc_rapids: all
   knn:
     nn_scanpy: first
+    nn_brisc: first
     nn_baseline: all
     nn_rapids: all
   cluster:

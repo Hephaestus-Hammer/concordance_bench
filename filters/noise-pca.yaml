@@ -1,5 +1,5 @@
-# obfilter: seed noise of PCA (arpack): 20 PCA seeds, seed 0 downstream.
-# All sizes, CPU modules. `all` = seeds 0-19, `first` = seed 0.
+# obfilter: seed noise of PCA (arpack): 5 PCA seeds, seed 0 downstream.
+# All sizes, CPU modules. `all` = seeds 0-4, `first` = seed 0.
 picks:
   data:
     hao2021_10k: all
@@ -9,10 +9,13 @@ picks:
     hao_input: all
   pca:
     pc_scanpy: all
+    pc_brisc: all
     pc_baseline: all
   knn:
     nn_scanpy: first
+    nn_brisc: first
     nn_baseline: all
   cluster:
     cl_scanpy: first
+    cl_brisc: first
     cl_baseline: first

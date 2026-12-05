@@ -7,10 +7,13 @@ picks:
     hao_input: all
   pca:
     pc_scanpy: first
+    pc_brisc: first
     pc_baseline: all
   knn:
     nn_scanpy: first
+    nn_brisc: first
     nn_baseline: all
   cluster:
     cl_scanpy: first
+    cl_brisc: first
     cl_baseline: first

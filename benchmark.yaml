@@ -29,6 +29,7 @@ software_environments:
   data: {conda: envs/data.yml}       # omnibenchmark/omni-huggingface
   scanpy: {conda: envs/scanpy.yml}   # omni-scrna/scanpy and the fork; also runs hao_input
   rapids: {conda: envs/rapids.yml}   # rapids-singlecell 0.18.1 (CUDA 13)
+  brisc: {conda: envs/brisc.yml}     # brisc 0.2.6 (conda-forge) for the brisc fork
 
 stages:
   # The published sc-brrr input (huggingface.co/datasets/btraven/sc-brrr-hao2021), pinned to a
@@ -105,6 +106,15 @@ stages:
         repository: &rapids_pca {url: https://github.com/Hephaestus-Hammer/rapids-singlecell, commit: 085ded9c7035b6db152d60d356ca3f05b27d21d7, entrypoint: pca-prof}
         parameters:
           - {solver: covariance-eigh, n_components: 50, dtype: float64, random_seed: 0}
+      # brisc with its defaults: genes scaled to unit variance inside the solver (no switch for
+      # it) and float32 always (pca() takes nothing else), so no dtype. Hephaestus-Hammer/brisc
+      # fork, bench-0.8 (omni-scrna/brisc 70420ca plus profiling), as in the phase 2 plans.
+      - id: pc_brisc
+        name: "brisc defaults: PCA (scaled, float32)"
+        software_environment: brisc
+        repository: {url: https://github.com/Hephaestus-Hammer/brisc, commit: 9ad6b5c78707d7adc4f4bde6c545771f86a21474, entrypoint: pca-prof}
+        parameters:
+          - {n_components: 50, random_seed: [0, 1, 2, 3, 4]}
 
   # scanpy's kNN is exact below 8,192 cells (euclidean) and pynndescent, approximate, above: so
   # approximate at every size here. rapids' is exact (cuVS brute force).
@@ -133,6 +143,15 @@ stages:
         repository: &rapids_knn {url: https://github.com/Hephaestus-Hammer/rapids-singlecell, commit: 085ded9c7035b6db152d60d356ca3f05b27d21d7, entrypoint: knn-prof}
         parameters:
           - {n_neighbors: 15, flavor: rapids, random_seed: 0}
+      # brisc: IVF neighbours (approximate; n_neighbors counts the cell itself, as in scanpy), then
+      # its own Jaccard SNN graph in /connectivities (brisc's native weights).
+      - id: nn_brisc
+        name: "brisc: kNN (IVF) + shared_neighbors"
+        software_environment: brisc
+        resources: {cores: 8, mem_mb: 16000}
+        repository: {url: https://github.com/Hephaestus-Hammer/brisc, commit: 9ad6b5c78707d7adc4f4bde6c545771f86a21474, entrypoint: knn-prof}
+        parameters:
+          - {n_neighbors: 15, random_seed: [0, 1, 2, 3, 4]}
 
   - id: cluster
     inputs: [neighbors_h5]
@@ -159,3 +178,10 @@ stages:
         repository: &rapids_cluster {url: https://github.com/Hephaestus-Hammer/rapids-singlecell, commit: 085ded9c7035b6db152d60d356ca3f05b27d21d7, entrypoint: cluster-prof}
         parameters:
           - {method: rapids-leiden, resolution: 1.0, random_seed: [0, 1, 2, 3, 4]}
+      # brisc's own Leiden (serial, deterministic at a seed); clusters under 5 cells merged.
+      - id: cl_brisc
+        name: "brisc defaults: Leiden"
+        software_environment: brisc
+        repository: {url: https://github.com/Hephaestus-Hammer/brisc, commit: 9ad6b5c78707d7adc4f4bde6c545771f86a21474, entrypoint: cluster-prof}
+        parameters:
+          - {resolution: 1.0, random_seed: [0, 1, 2, 3, 4]}

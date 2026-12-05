@@ -5,13 +5,13 @@ prunes the DAG to the picked stages, modules and parameter combinations.
 
 | File | Runs | Host |
 |---|---|---|
-| `smoke.yaml` | 10k, CPU modules (scanpy defaults + baseline), seed 0: 8 combinations | any |
-| `smoke-gpu.yaml` | 10k, every module, seed 0: 27 combinations | GPU |
-| `scaling-gpu.yaml` | 50k and 100k, every module, seed 0: 54 combinations | GPU |
+| `smoke.yaml` | 10k, CPU modules (scanpy defaults, baseline, brisc), seed 0: 27 combinations | any |
+| `smoke-gpu.yaml` | 10k, every module, seed 0: 64 combinations | GPU |
+| `scaling-gpu.yaml` | 50k and 100k, every module, seed 0: 128 combinations | GPU |
 | `cpu-only.yaml` | all sizes, CPU modules, seed 0 | any |
-| `noise-pca.yaml` | all sizes, CPU modules: 20 arpack PCA seeds, seed 0 downstream | any |
-| `noise-knn.yaml` | all sizes, CPU modules: 20 pynndescent kNN seeds, seed 0 elsewhere | any |
-| `noise-cluster.yaml` | all sizes, CPU modules: 20 Leiden seeds, seed 0 upstream | any |
+| `noise-pca.yaml` | all sizes, CPU modules: 5 arpack PCA seeds, seed 0 downstream | any |
+| `noise-knn.yaml` | all sizes, CPU modules: 5 pynndescent kNN seeds, seed 0 elsewhere | any |
+| `noise-cluster.yaml` | all sizes, CPU modules: 5 Leiden seeds, seed 0 upstream | any |
 
 `first` keeps a module's first parameter combination (seed 0), `all` keeps every
 seed. The noise filters vary one stage's seed at a time; run them one after the

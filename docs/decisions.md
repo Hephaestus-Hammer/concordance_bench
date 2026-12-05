@@ -192,3 +192,14 @@ from the lock like the others. Phase 2 filters regenerated.
 Every seeded module in `benchmark.yaml` (arpack PCA, pynndescent kNN, every Leiden) lists
 seeds 0-4 instead of 0-19: the 20-seed plan was estimated at 45 days on one GPU node.
 Seed 0 still comes first, so `first` in the filters is unchanged.
+
+## brisc in phase 1 (decided 05/12)
+
+`benchmark.yaml` gains `pc_brisc`, `nn_brisc` and `cl_brisc`: the phase 2 brisc modules (the
+Hephaestus-Hammer/brisc fork, `bench-0.8`, at its `-prof` entrypoints) with phase 1's settings,
+seeds 0-4 and Leiden resolution 1.0. brisc runs with its own defaults: genes scaled to unit
+variance and float32 in the PCA (no switch for either), IVF neighbours, its Jaccard SNN graph as
+the connectivities (brisc's native weights), its serial Leiden. Each filter gives the brisc
+modules the scanpy module's pick in the same stage. Every module consumes every upstream
+output, so the full plan grows from 1,212 to 5,847 jobs (64 combinations per size, 27 on a
+CPU host).

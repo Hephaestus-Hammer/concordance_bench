@@ -74,16 +74,16 @@ defaults (CPU), the blessed baseline (CPU) and rapids-singlecell (GPU):
 data -> input (hao_input) -> pca -> knn -> cluster
 ```
 
-| Stage | scanpy defaults | baseline | rapids-singlecell |
-|---|---|---|---|
-| `data` | the published sc-brrr input on Hugging Face, pinned to a dataset revision | | |
-| `input` | `hao_input`: `.h5ad` -> omni-scrna feature-selection format + truth labels | | |
-| `pca` | arpack, 50 PCs, float64 | covariance_eigh, 50 PCs, float64, 1 BLAS thread | covariance eigh, 50 PCs, float64 |
-| `knn` | 15 neighbours, pynndescent (approximate above 8,192 cells) | 15 neighbours, exact (sklearn brute force) | 15 neighbours, cuVS brute force (exact) |
-| `cluster` | Leiden (igraph, 2 iterations), resolution 1.0 | Leiden (leidenalg, until converged), resolution 1.0 | Leiden, resolution 1.0 |
+| Stage | scanpy defaults | baseline | rapids-singlecell | brisc |
+|---|---|---|---|---|
+| `data` | the published sc-brrr input on Hugging Face, pinned to a dataset revision | | | |
+| `input` | `hao_input`: `.h5ad` -> omni-scrna feature-selection format + truth labels | | | |
+| `pca` | arpack, 50 PCs, float64 | covariance_eigh, 50 PCs, float64, 1 BLAS thread | covariance eigh, 50 PCs, float64 | 50 PCs, genes scaled to unit variance, float32 (brisc's defaults) |
+| `knn` | 15 neighbours, pynndescent (approximate above 8,192 cells) | 15 neighbours, exact (sklearn brute force) | 15 neighbours, cuVS brute force (exact) | 15 neighbours, IVF (approximate), brisc's SNN graph |
+| `cluster` | Leiden (igraph, 2 iterations), resolution 1.0 | Leiden (leidenalg, until converged), resolution 1.0 | Leiden, resolution 1.0 | Leiden (brisc, serial), resolution 1.0 |
 
 Every module consumes every upstream output, so implementations mix (e.g. rapids
-PCA -> baseline kNN -> scanpy Leiden): 27 combinations per size, 81 in all (8 per
+PCA -> baseline kNN -> scanpy Leiden): 64 combinations per size, 192 in all (27 per
 size on a CPU host). That is what attributes disagreement to a stage. The
 scanpy modules run the fork above (upstream
 [omni-scrna/scanpy](https://github.com/omni-scrna/scanpy) plus options and phase
@@ -156,8 +156,8 @@ combinations picked in an obfilter file. The files in `filters/` are those picks
 
 | Filter | Runs | Host |
 |---|---|---|
-| `smoke.yaml` | 10k, CPU modules (scanpy defaults + baseline), seed 0: 8 combinations | any |
-| `smoke-gpu.yaml` | 10k, every module, seed 0: 27 combinations | GPU |
+| `smoke.yaml` | 10k, CPU modules (scanpy defaults, baseline, brisc), seed 0: 27 combinations | any |
+| `smoke-gpu.yaml` | 10k, every module, seed 0: 64 combinations | GPU |
 | `cpu-only.yaml` | all sizes, CPU modules, seed 0 | any |
 | `noise-pca.yaml` | all sizes, CPU modules: 20 arpack PCA seeds, seed 0 downstream | any |
 | `noise-knn.yaml` | all sizes, CPU modules: 20 pynndescent kNN seeds, seed 0 elsewhere | any |
