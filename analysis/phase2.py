@@ -6,7 +6,10 @@ as in report.py) and writes TSVs only; report/phase2.qmd reads them. Definitions
 docs/phase2-plan.md's; in short:
 
   stage tabs        PCA, kNN, Clustering, each read from its slice: the other stages at the
-                    exact baselines, so every difference belongs to that stage
+                    exact baselines, so every difference belongs to that stage. Clustering has
+                    two tabs, one per input graph (CLUSTER_TABS), both built by the libraries'
+                    own code: "cluster", scanpy's kNN graph with UMAP weights (nn-baseline,
+                    exact neighbours); "cluster-snn", Seurat's SNN graph (nn-seurat, seed 0)
   stability         agreement between runs whose seeds differ, within one output folder
   reproducibility   agreement between runs with identical parameters in different folders
   PCA agreement     variance-weighted: the share of one run's top-50 variance the other's
@@ -45,7 +48,7 @@ Outputs (phase2_<name>.tsv):
   pca_pairs, knn_pairs      seed pairs (stability) and replicate pairs (reproducibility)
   stage_concordance         every pair of modules of a stage, per dataset and size, on the
                             stage's own measure (Leiden: ARI, per resolution), against each
-                            one's own seed floor
+                            one's own seed floor; "stage" is the tab (cluster, cluster-snn for Leiden)
   stability, reproducibility  final clusters: per pipeline and resolution (pairs, quartiles)
   stages                    stage x module x dataset x size x res_key: fidelity, stage
                             stability and reproducibility, downstream accuracy and stability,
@@ -72,7 +75,9 @@ Outputs (phase2_<name>.tsv):
 partitions are compared two ways: ARI, and the symmetric best-match Jaccard (each cluster's
 Jaccard index with its best match in the other partition, mean over clusters, both directions);
 against the labels also homogeneity and completeness, with the number of clusters alongside, and
-modularity on the exact kNN graph at the run's own resolution (how well Leiden optimised).
+modularity on the exact kNN graph at the run's own resolution (how well Leiden optimised); on the
+cluster-snn tab, on the graph the run clustered (Seurat's SNN), so that tab is not scored on another
+graph's objective.
 memory: a job's peak RAM (denet's peak RSS of the process tree) plus its peak GPU memory, in GB;
 an answer's peak is the largest of its jobs' (the stages run one after another).
 """
@@ -99,6 +104,11 @@ LOG = progress.NULL  # main() swaps in a real Log; tests and importers stay quie
 STAGES = ("pca", "knn", "cluster")
 BASELINE = {"pca": "pc-baseline", "knn": "nn-baseline", "cluster": "cl-baseline"}
 BASELINE_PIPELINE = " > ".join(BASELINE.values())
+# The Clustering tabs: every Leiden implementation on one fixed graph, built by the libraries' own
+# code (keep in step with scripts/make_filters.py's slice-cluster and slice-cluster-snn).
+CLUSTER_TABS = {"cluster": BASELINE["knn"],  # scanpy's kNN graph, UMAP weights, exact neighbours
+                "cluster-snn": "nn-seurat"}  # Seurat's SNN graph (FindNeighbors, annoy, k 20), seed 0
+TABS = (*STAGES, "cluster-snn")  # the stage tabs, in report order
 ORACLE = "oracle"  # res_key of the oracle-resolution rows; the others are f"{resolution:g}"
 PIPELINES = {  # keep in step with scripts/make_filters.py
     "baseline":        ("pc-baseline", "nn-baseline", "cl-baseline"),
@@ -267,6 +277,32 @@ def add_modularity(df, runs):
             if lab.isna().any():
                 continue
             runs.at[i, "modularity"] = cc.modularity(graph, cc.codes(lab), runs.at[i, "resolution"])
+    return runs
+
+
+def add_modularity_own(df, runs):
+    """modularity_own: modularity of the cluster-snn tab's clusterings on the graph they clustered
+    (Seurat's SNN, the run's own kNN node), at the run's own resolution; NaN for every other run.
+    The tab is then not scored on the exact kNN graph's objective, which it never optimised."""
+    runs = runs.copy()
+    runs["modularity_own"] = np.nan
+    sl = cluster_slice(runs, "cluster-snn")
+    if not len(sl):
+        return runs
+    nb = df[df["output"] == "neighbors_h5"]
+    graph_of = {_node_dir(p): p for p in nb["path"]}
+    bar = LOG.bar("clusterings on the SNN graph", len(sl))
+    for kdir, idx in sl.groupby("knn_dir").groups.items():
+        if kdir not in graph_of:
+            continue
+        graph, cells = cc.read_connectivities(graph_of[kdir])
+        graph = ((graph + graph.T) / 2).tocsr()
+        for i in idx:
+            bar.tick()
+            lab = cc.read_clusters(runs.at[i, "path"]).reindex(cells)
+            if lab.isna().any():
+                continue
+            runs.at[i, "modularity_own"] = cc.modularity(graph, cc.codes(lab), runs.at[i, "resolution"])
     return runs
 
 
@@ -479,17 +515,17 @@ def knn_concordance(knn):
     return stage_concordance("knn", knn, items, sim) if len(knn) else pd.DataFrame()
 
 
-def cluster_slice(runs):
-    """The Clustering slice: exact PCA and kNN (the baselines) at seed 0, every Leiden."""
-    sl = runs[runs["varies"].isin(["none", "cluster"])]
+def cluster_slice(runs, tab="cluster"):
+    """A Clustering slice: the exact PCA and the tab's graph (CLUSTER_TABS) at seed 0, every Leiden."""
+    sl = runs[(runs["pca"] == BASELINE["pca"]) & (runs["knn"] == CLUSTER_TABS[tab])]
     return sl[sl["pca_seed"].isin(["0", ""]) & sl["knn_seed"].isin(["0", ""])]
 
 
-def cluster_concordance(runs):
-    """Leiden implementations on the Clustering slice: ARI and Jaccard between them at equal resolutions,
-    against each one's seed floor; per resolution, and at res_key "oracle" the rows at the
-    baseline Leiden's oracle resolution."""
-    sl = cluster_slice(runs)
+def cluster_concordance(runs, tab="cluster"):
+    """Leiden implementations on a Clustering slice (one graph, CLUSTER_TABS): ARI and Jaccard between
+    them at equal resolutions, against each one's seed floor; per resolution, and at res_key "oracle"
+    the rows at the baseline Leiden's oracle resolution on that graph. "stage" is the tab."""
+    sl = cluster_slice(runs, tab)
     if not len(sl):
         return pd.DataFrame()
     t = sl.assign(module=sl["cluster"], upstream=sl["pca"] + " > " + sl["knn"], dir=sl["cluster_dir"])
@@ -507,8 +543,8 @@ def cluster_concordance(runs):
         return cc.jaccard(cc.codes(x), cc.codes(y.reindex(x.index)))
 
     by = ("dataset", "subsample", "resolution")
-    c = pd.concat([stage_concordance("cluster", t, items, sim, by=by).assign(measure="ari"),
-                   stage_concordance("cluster", t, items, sim_j, by=by).assign(measure="jaccard")],
+    c = pd.concat([stage_concordance(tab, t, items, sim, by=by).assign(measure="ari"),
+                   stage_concordance(tab, t, items, sim_j, by=by).assign(measure="jaccard")],
                   ignore_index=True)
     if not len(c):
         return c
@@ -805,13 +841,18 @@ def stages_summary(runs, bounds, pca, pca_pairs, knn, knn_pairs, rt, cold, obs=N
     # A stage tab lets only that stage's seed vary: the other stages at the baseline modules
     # and at seed 0, so downstream accuracy and stability measure that stage alone, for the
     # exact baseline row as for the variants.
-    other_seeds = {"pca": ("knn_seed", "cluster_seed"), "knn": ("pca_seed", "cluster_seed"),
-                   "cluster": ("pca_seed", "knn_seed")}
+    # The Clustering tabs (CLUSTER_TABS) are one fixed graph each: cluster_slice.
+    other_seeds = {"pca": ("knn_seed", "cluster_seed"), "knn": ("pca_seed", "cluster_seed")}
     sliced = {}
-    for stage in STAGES:
-        sl = runs[runs["varies"].isin(["none", stage])]
-        for c in other_seeds[stage]:
-            sl = sl[sl[c].isin(["0", ""])]
+    for stage in TABS:
+        if stage in CLUSTER_TABS:
+            sl = cluster_slice(runs, stage)
+            if stage != "cluster":  # its modularity: on the graph it clustered (add_modularity_own)
+                sl = sl.assign(modularity=sl["modularity_own"]) if "modularity_own" in sl else sl
+        else:
+            sl = runs[runs["varies"].isin(["none", stage])]
+            for c in other_seeds[stage]:
+                sl = sl[sl[c].isin(["0", ""])]
         so, ro = pair_obs(sl, KEY, True), pair_obs(sl, KEY, False)
         sliced[stage] = (sl, summarise_pairs(so, KEY), summarise_pairs(ro, KEY), so, ro,
                          summarise_pairs(so, KEY, "jaccard"), summarise_pairs(ro, KEY, "jaccard"))
@@ -821,11 +862,12 @@ def stages_summary(runs, bounds, pca, pca_pairs, knn, knn_pairs, rt, cold, obs=N
         oracle = b.at[(d, s), "oracle"] if (d, s) in b.index else np.nan
         base = g[g["pipeline"] == BASELINE_PIPELINE]
         res_base = oracle_resolution(base) if len(base) else np.nan
-        for stage in STAGES:
+        for stage in TABS:
             sl_all, stab, repro, so, ro, stab_j, repro_j = sliced[stage]
             cells = b.at[(d, s), "cells"] if (d, s) in b.index else np.nan
             sl = sl_all[(sl_all["dataset"] == d) & (sl_all["subsample"] == s)]
-            for module, gm in sl.groupby(stage):
+            clustering = stage in CLUSTER_TABS
+            for module, gm in sl.groupby("cluster" if clustering else stage):
                 pipeline = gm["pipeline"].iloc[0]
                 own = {"fidelity": np.nan, "stage_stability": np.nan, "stage_reproducibility": np.nan,
                        "cost_s": np.nan, "cpu_s": np.nan, "mem_gb": np.nan}
@@ -848,8 +890,8 @@ def stages_summary(runs, bounds, pca, pca_pairs, knn, knn_pairs, rt, cold, obs=N
                     if len(p):
                         ob(stage, "stage_stability", module, d, s, cells, "*", p.loc[p["kind"] == "stability", "value"])
                         ob(stage, "stage_reproducibility", module, d, s, cells, "*", p.loc[p["kind"] == "reproducibility", "value"])
-                choices = [(ORACLE, res_base if stage != "cluster" else oracle_resolution(gm),
-                            "baseline oracle" if stage != "cluster" else "own oracle")]
+                choices = [(ORACLE, res_base if not clustering else oracle_resolution(gm),
+                            "baseline oracle" if not clustering else "own oracle")]
                 choices += [(res_key(x), x, "fixed") for x in grid]
                 for key, res, rule in choices:
                     at = gm[gm["resolution"] == res]
@@ -872,9 +914,9 @@ def stages_summary(runs, bounds, pca, pca_pairs, knn, knn_pairs, rt, cold, obs=N
                     ob(stage, "downstream_stability_jaccard", module, d, s, cells, key, ds["jaccard"])
                     ob(stage, "downstream_reproducibility_jaccard", module, d, s, cells, key, dr["jaccard"])
                     _run_obs(ob, at, stage, module, d, s, cells, key)
-                    if celltypes is not None and len(celltypes) and stage == "cluster":
+                    if celltypes is not None and len(celltypes) and clustering:
                         ct_rows.append((stage, module, d, s, cells, key, at.index))
-                    if stage == "cluster":
+                    if clustering:
                         jobs = add_cost(at.rename(columns={"cluster_dir": "dir"})[["dir"]], rt, cold)
                         row.update({"stage_stability": row["downstream_stability"],
                                     "stage_reproducibility": row["downstream_reproducibility"],
@@ -1081,8 +1123,9 @@ def main():
     celltypes = []
     with LOG.step("accuracy against the labels (and the oracle bounds)"):
         runs, bounds = accuracy(df, runs, celltypes)
-    with LOG.step("modularity on the exact kNN graph"):
+    with LOG.step("modularity on the exact kNN graph (and on Seurat's SNN graph for its tab)"):
         runs = add_modularity(df, runs)
+        runs = add_modularity_own(df, runs)
     with LOG.step("stability: every pair of seeds"):
         stab_obs = pair_obs(runs, KEY, True)
     with LOG.step("reproducibility: same seeds across folders"):
@@ -1099,8 +1142,8 @@ def main():
         knn, knn_pairs = knn_stage(df)
         knn = add_cost(knn, rt, cold) if len(knn) else knn
     with LOG.step("concordance between implementations"):
-        stage_conc = pd.concat([pca_concordance(pca), knn_concordance(knn), cluster_concordance(runs)],
-                               ignore_index=True)
+        stage_conc = pd.concat([pca_concordance(pca), knn_concordance(knn),
+                                *(cluster_concordance(runs, tab) for tab in CLUSTER_TABS)], ignore_index=True)
     with LOG.step("stage and pipeline summaries"):
         ans = answers(runs, rt, cold)
         obs, ct_rows = [], []

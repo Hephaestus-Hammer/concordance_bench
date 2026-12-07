@@ -203,3 +203,27 @@ the connectivities (brisc's native weights), its serial Leiden. Each filter give
 modules the scanpy module's pick in the same stage. Every module consumes every upstream
 output, so the full plan grows from 1,212 to 5,847 jobs (64 combinations per size, 27 on a
 CPU host).
+
+## Leiden on two fixed graphs: scanpy's kNN, Seurat's SNN (decided 07/12)
+
+The Clustering tab of the Phase 2 report has two subtabs, one per input graph, both built by the
+libraries' own code: **kNN graph**, every Leiden implementation on `nn-baseline` (scanpy's
+`neighbors`, exact neighbours, UMAP weights; `slice-cluster`, unchanged), and **SNN graph**,
+every Leiden implementation on `nn-seurat` (Seurat's `FindNeighbors`, annoy, k 20, SNN pruned at
+1/15) at seed 0 (`slice-cluster-snn`, new in `scripts/make_filters.py`). No change to
+`benchmark-phase2.yaml`: the cluster stage already takes every kNN output; only the filter picks
+which run.
+
+- **Not the forks' SNN**: the `--connectivities snn` weights (shelved 03/12) are our code, not
+  the libraries'; Seurat's graph is Seurat's own.
+- **Across the subtabs more than the weighting differs**: k (20 against 15) and the neighbour
+  search (annoy against exact). Within a subtab every implementation sees an identical graph.
+- **Modularity on the graph the run clustered** for the SNN subtab (`modularity_own` in
+  `analysis/phase2.py`): scoring it on the exact kNN graph would rank it on an objective it never
+  optimised. Every other tab keeps modularity on the exact kNN graph, so earlier numbers do not
+  move.
+- **Oracle resolution per graph**: the SNN subtab reads each implementation at its own oracle
+  resolution on that graph, and its concordance at the baseline Leiden's oracle on that graph;
+  resolution 1 does not mean the same granularity on an SNN graph as on UMAP weights.
+- In the TSVs the subtab is `stage`/`tab` `cluster-snn` (stages, stage_concordance, obs,
+  celltypes); `cluster` is the kNN graph, as before.

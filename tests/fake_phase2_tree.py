@@ -32,7 +32,7 @@ from sklearn.neighbors import NearestNeighbors
 SEEDS = range(4)
 RES = (0.5, 1.0, 2.0)
 SECS = {"input": 2, "pc-baseline": 10, "pc-randomized": 3, "pc-rapids": 1, "nn-baseline": 8,
-        "nn-scanpy": 4, "nn-scanpy-mt": 1.5, "nn-rapids": 0.5, "cl-baseline": 2, "cl-rapids": 0.5}
+        "nn-scanpy": 4, "nn-scanpy-mt": 1.5, "nn-rapids": 0.5, "nn-seurat": 6, "cl-baseline": 2, "cl-rapids": 0.5}
 BENCH = ("s\th:m:s\tmax_rss\tmax_vms\tmax_uss\tmax_pss\tio_in\tio_out\tmean_load\tcpu_time\n"
          "{s:.2f}\t0:00:01\t{m:.1f}\t1\t1\t1\t0\t0\t0\t{s:.2f}\n")
 
@@ -141,7 +141,7 @@ def exact_pca(X, k=10):
     return xc @ v, v
 
 
-def build(root, rep=0, n_a=600, n_b=400, small=300, dtype=None):
+def build(root, rep=0, n_a=600, n_b=400, small=300, dtype=None, snn=False):
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True)
     (root / "Snakefile").write_text("")
@@ -181,10 +181,10 @@ def build(root, rep=0, n_a=600, n_b=400, small=300, dtype=None):
             def knn(pdir, emb, module, seed):
                 d = _node(pdir, "knn", module, {"random_seed": seed})
                 noise = None if module in ("nn-baseline", "nn-rapids") else (
-                    100 + seed + (1000 * rep if module == "nn-scanpy-mt" else 0))
+                    100 + seed + (1000 * rep if module == "nn-scanpy-mt" else 0) + (700 if module == "nn-seurat" else 0))
                 if not (d / f"{module}_neighbors.h5").exists():
                     _knn_h5(d / f"{module}_neighbors.h5", cells, emb, noise)
-                return d, module in ("nn-scanpy", "nn-scanpy-mt")
+                return d, module in ("nn-scanpy", "nn-scanpy-mt", "nn-seurat")
 
             def leiden(kdir, approx_knn, module, seed, salt):
                 for res in RES:
@@ -219,4 +219,9 @@ def build(root, rep=0, n_a=600, n_b=400, small=300, dtype=None):
                 leiden(kt, a, "cl-baseline", s, 13 * s + 5000 * f32)
                 leiden(kg, False, "cl-rapids", s, 0)
                 leiden(kg, False, "cl-baseline", s, 0)
+            if snn:  # slice-cluster-snn: every Leiden on Seurat's graph (seed 0), a noisier graph
+                kn, a = knn(pb, eb, "nn-seurat", 0)
+                for s in SEEDS:
+                    leiden(kn, a, "cl-baseline", s, 50)
+                    leiden(kn, a, "cl-rapids", s, 50)
     return root

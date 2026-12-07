@@ -68,10 +68,14 @@ always built from 14 on every path, so no Phase 1 clustering is affected.
 | `slice-cluster` | exact PCA, exact kNN | 3 Leiden × 5 resolutions × 5 seeds | 78 | 1,799 |
 | `slice-knn` | exact PCA | 4 kNN modules and their seeds → baseline Leiden, seed 0, 5 resolutions | 74 | 1,707 |
 | `slice-pca` | — | 8 PCA modules and their seeds → exact kNN → baseline Leiden, seed 0, 5 resolutions | 197 | 4,536 |
+| `slice-cluster-snn` | exact PCA, Seurat's SNN graph (`nn-seurat`, seed 0) | every Leiden × 5 resolutions × 5 seeds | as `slice-cluster` (128 at the current plan) | — |
 | `pipelines/` | — | 5 named end-to-end pipelines × 5 matched seeds, Leiden at 5 resolutions | — | 3,455 |
 
 The three slices vary one stage against the exact baselines, so every difference is
-attributed to one stage: they feed the PCA, kNN and Clustering tabs of the report. The
+attributed to one stage: they feed the PCA, kNN and Clustering tabs of the report.
+`slice-cluster-snn` repeats `slice-cluster` on a second fixed graph, Seurat's own SNN graph
+(`FindNeighbors`), for the Clustering tab's "SNN graph" subtab next to its "kNN graph" one
+(`slice-cluster`, scanpy's own kNN graph); see `docs/decisions.md`, 07/12. The
 pipelines slice runs whole pipelines, seed *i* at every seeded stage (what re-running a
 pipeline with a new seed means), and feeds the Full pipeline tab:
 
@@ -153,7 +157,8 @@ rapids commits that write and read the formats.
 ## Metrics
 
 The report is organised by stage. Each stage tab (PCA, kNN, Clustering) has the same four
-subtabs, read from its slice; the Full pipeline tab reads the pipelines slice.
+subtabs, read from its slice; Clustering has them twice, once per input graph (kNN graph:
+`slice-cluster`; SNN graph: `slice-cluster-snn`). The Full pipeline tab reads the pipelines slice.
 
 | | PCA | kNN | Clustering |
 |---|---|---|---|
@@ -207,8 +212,8 @@ count the same thing twice; the weights make that choice visible.
   those and renders in seconds to one self-contained HTML file, which works opened from
   disk, offline (Quarto's OJS cells do not run from `file://`, so the interactive part is
   plain JavaScript with d3 and Observable Plot vendored).
-- **Tabs**: Overview · PCA · kNN · Clustering (each: Stability, Concordance, Accuracy, Cost)
-  · Full pipeline. Concordance plots draw each implementation's own stability as a grey band.
+- **Tabs**: Overview · PCA · kNN · Clustering (each: Stability, Concordance, Accuracy, Cost;
+  Clustering once per input graph, kNN graph and SNN graph) · Full pipeline. Concordance plots draw each implementation's own stability as a grey band.
 - Colours: omnicol, noise floors grey (`CLAUDE.md`).
 
 ## Open questions and risks

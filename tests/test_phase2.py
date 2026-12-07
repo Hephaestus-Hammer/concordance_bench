@@ -77,7 +77,7 @@ def test_stage_tabs_vary_only_their_own_seed(t):
     for stage, module in (("pca", "pc-baseline"), ("pca", "pc-rapids"), ("knn", "nn-baseline")):
         assert np.isnan(_stage(t, stage, module)["downstream_stability"])
     assert np.isfinite(_stage(t, "pca", "pc-randomized")["downstream_stability"])
-    s = t["stages"].query("stage != 'cluster'")
+    s = t["stages"][~t["stages"]["stage"].isin(phase2.CLUSTER_TABS)]
     assert (s[s["res_key"] == "oracle"]["resolution_rule"] == "baseline oracle").all()
     assert (s[s["res_key"] != "oracle"]["resolution_rule"] == "fixed").all()
 
@@ -317,3 +317,58 @@ def test_memory_breakdown_segments(tmp_path):
     assert b["gpu_mb"].isna().all()
     g = one[one["pipeline"] == "all-gpu"].set_index("segment")
     assert g["peak_gpu_mb"].iloc[0] > 0
+
+
+@pytest.fixture(scope="module")
+def snn(tmp_path_factory):
+    """The fake tree with slice-cluster-snn's lineages (every Leiden on nn-seurat, seed 0)."""
+    d = tmp_path_factory.mktemp("p2snn")
+    df = index_runs([fake_phase2_tree.build(d / "out", 0, snn=True),
+                     fake_phase2_tree.build(d / "out-rep1", 1, snn=True)])
+    runs = phase2.clustering_table(df)
+    runs, bounds = phase2.accuracy(df, runs, with_bounds=False)
+    runs = phase2.add_modularity_own(df, phase2.add_modularity(df, runs))
+    rt = phase2.rs.runtimes(df)[0]
+    cold = phase2.cold_starts(rt)
+    pca, pca_pairs = phase2.pca_stage(df)
+    knn, knn_pairs = phase2.knn_stage(df)
+    pca, knn = phase2.add_cost(pca, rt, cold), phase2.add_cost(knn, rt, cold)
+    obs = []
+    stages = phase2.stages_summary(runs, bounds, pca, pca_pairs, knn, knn_pairs, rt, cold, obs)
+    return dict(df=df, runs=runs, stages=stages, obs=pd.DataFrame(obs))
+
+
+def test_cluster_tabs_are_one_graph_each(snn):
+    runs = snn["runs"]
+    for tab, graph in phase2.CLUSTER_TABS.items():
+        sl = phase2.cluster_slice(runs, tab)
+        assert set(sl["knn"]) == {graph} and set(sl["pca"]) == {"pc-baseline"}
+        assert set(sl["knn_seed"]) <= {"0", ""} and {"cl-baseline", "cl-rapids"} <= set(sl["cluster"])
+    # the kNN tab is what it was before the SNN tab existed: no run on Seurat's graph in it
+    assert "nn-seurat" not in set(phase2.cluster_slice(runs, "cluster")["knn"])
+
+
+def test_snn_tab_modularity_on_its_own_graph(snn):
+    runs = snn["runs"]
+    sl = phase2.cluster_slice(runs, "cluster-snn")
+    assert sl["modularity_own"].notna().all()
+    assert runs.loc[~runs.index.isin(sl.index), "modularity_own"].isna().all()
+    # a different graph, so a different objective than the exact kNN graph's
+    assert not np.allclose(sl["modularity_own"], sl["modularity"])
+    row = snn["stages"].query("stage == 'cluster-snn' and module == 'cl-baseline' and dataset == 'dsA' "
+                              "and subsample == 'in-small' and res_key == '1'")
+    assert len(row) == 1
+    at = sl[(sl["cluster"] == "cl-baseline") & (sl["dataset"] == "dsA") & (sl["subsample"] == "in-small")
+            & (sl["resolution"] == 1.0)]
+    assert row["modularity"].iloc[0] == pytest.approx(at["modularity_own"].median())
+
+
+def test_snn_tab_summary_and_concordance(snn):
+    s = snn["stages"][snn["stages"]["stage"] == "cluster-snn"]
+    assert set(s["module"]) == {"cl-baseline", "cl-rapids"}
+    assert (s[s["res_key"] == "oracle"]["resolution_rule"] == "own oracle").all()
+    assert {"accuracy_jaccard", "downstream_stability", "n_clusters", "modularity"} <= set(
+        snn["obs"].loc[snn["obs"]["tab"] == "cluster-snn", "metric"])
+    c = phase2.cluster_concordance(snn["runs"], "cluster-snn")
+    assert set(c["stage"]) == {"cluster-snn"} and set(c["res_key"]) == {"oracle", "0.5", "1", "2"}
+    assert set(zip(c["A"], c["B"])) == {("cl-baseline", "cl-rapids")}

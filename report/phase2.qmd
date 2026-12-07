@@ -90,7 +90,17 @@ for s_ in ("pca", "knn", "cluster"):
     for i, m in enumerate(sorted(stages.loc[stages["stage"] == s_, "module"].unique())):
         MOD_COLOUR[m] = fg.OMNICOL[i % len(fg.OMNICOL)]
 GREYS = ["#8c8b87", "#b0afab", "#6b6a66", "#c8c7c3", "#5e5d59", "#a3a29e", "#3d3c3a", "#d9d8d4"]
-STAGE_NAME = {"pca": "PCA", "knn": "kNN", "cluster": "Leiden"}
+STAGE_NAME = {"pca": "PCA", "knn": "kNN", "cluster": "Leiden", "cluster-snn": "Leiden"}
+# The Clustering tabs, one per input graph (analysis/phase2.py's CLUSTER_TABS): every Leiden
+# implementation on one fixed graph, built by the libraries' own code.
+CLUSTER_TABS = {"cluster": "nn-baseline", "cluster-snn": "nn-seurat"}
+ON_GRAPH = {"cluster": "on exact PCA and scanpy's kNN graph (nn-baseline)",
+            "cluster-snn": "on exact PCA and Seurat's SNN graph (nn-seurat, seed 0)"}
+
+
+def is_cl(stage):
+    """A Clustering tab (one per input graph)."""
+    return stage in CLUSTER_TABS
 GPU = lambda k: "rapids" in str(k) or "gpu" in str(k) or k == "hybrid"  # noqa: E731
 CELLS = {(r["dataset"], r["subsample"]): r["cells"] for _, r in bounds.iterrows()}
 
@@ -871,11 +881,11 @@ def _clusters_box(tab, k):
 
 
 def stability(stage):
-    if stage == "cluster":
+    if is_cl(stage):
         explain("stability", "ari", "jaccard", "worst")
 
         def pane(k, m):
-            print(f"Leiden at {res_text(k).replace('at ', '')}, on exact PCA and kNN. {MEASURE_NOTE[m]}\n")
+            print(f"Leiden at {res_text(k).replace('at ', '')}, {ON_GRAPH[stage]}. {MEASURE_NOTE[m]}\n")
             boxes(ob(stage, "downstream_stability" + sfx(m), k), f"stability ({MNAME[m]} between seeds)", MOD_COLOUR,
                   note=BOX_NOTE)
             if len(ob(stage, "downstream_reproducibility" + sfx(m), k)):
@@ -916,10 +926,10 @@ def stability(stage):
 
 
 def _conc(stage, k, measure, m=None):
-    sx = sfx(m) if stage == "cluster" else ""
+    sx = sfx(m) if is_cl(stage) else ""
     c = ob(stage, "between" + sx, k)
-    floors = ob(stage, ("stage_stability" if stage != "cluster" else "downstream_stability" + sx),
-                ANY if stage != "cluster" else k)
+    floors = ob(stage, ("stage_stability" if not is_cl(stage) else "downstream_stability" + sx),
+                ANY if not is_cl(stage) else k)
     floors = floors.assign(group=floors["group"] + " (own seeds)")
     o = pd.concat([c, floors])
     pairs = sorted(c["group"].unique())
@@ -927,7 +937,7 @@ def _conc(stage, k, measure, m=None):
     boxes(o, measure, colours, order=pairs + sorted(floors["group"].unique()),
           note=BOX_NOTE + " _Grey: each implementation's own seed floor._")
     t = stage_conc[stage_conc["stage"] == stage]
-    if stage == "cluster":
+    if is_cl(stage):
         t = t[(t["res_key"] == k) & (t["measure"] == m)]
     t = t.rename(columns={"subsample": "size"}).assign(cells=lambda x: [CELLS.get((d, s)) for d, s in zip(x["dataset"], x["size"])])
     table(cols(t.sort_values(["dataset", "cells", "A", "B"]),
@@ -935,15 +945,15 @@ def _conc(stage, k, measure, m=None):
 
 
 def concordance(stage):
-    if not len(ob(stage, "between", ORACLE if stage == "cluster" else ANY)):
+    if not len(ob(stage, "between", ORACLE if is_cl(stage) else ANY)):
         print("_No pairs of implementations here._\n")
         return
-    if stage == "cluster":
+    if is_cl(stage):
         explain("gap", "ari", "jaccard")
 
         def pane(k, m):
-            res = "the baseline Leiden's oracle resolution" if k == ORACLE else f"resolution {k}"
-            print(f"At {res}, on exact PCA and kNN. {MEASURE_NOTE[m]} Coloured: agreement between two "
+            res = "the baseline Leiden's oracle resolution on this graph" if k == ORACLE else f"resolution {k}"
+            print(f"At {res}, {ON_GRAPH[stage]}. {MEASURE_NOTE[m]} Coloured: agreement between two "
                   "implementations (every pair of their seeds).\n")
             _conc(stage, k, MNAME[m], m)
             _clusters_box(stage, k)
@@ -985,16 +995,22 @@ def _quality_pane(tab, k, colours, order=None):
     print("**Homogeneity and completeness**: which way the clusters miss the labels.\n")
     boxes(ob(tab, "homogeneity", k), "homogeneity (each cluster one cell type)", colours, order=order)
     boxes(ob(tab, "completeness", k), "completeness (each cell type one cluster)", colours, order=order)
+    if tab == "cluster-snn":
+        print("**Modularity on Seurat's SNN graph**, the graph these runs clustered, at the run's resolution: how "
+              "well each implementation optimised its own input. Not the exact kNN graph, whose objective these "
+              "runs never saw.\n")
+        boxes(ob(tab, "modularity", k), "modularity (Seurat's SNN graph)", colours, order=order)
+        return
     print("**Modularity on the exact kNN graph**, at the run's resolution: how good a partition of the true graph.\n")
     boxes(ob(tab, "modularity", k), "modularity (exact graph)", colours, order=order)
 
 
 def accuracy(stage):
-    if stage == "cluster":
+    if is_cl(stage):
         explain("accuracy", "jaccard", "n_clusters", "celltype", "homcom", "modularity", "oracle_res")
 
         def pane(k, m):
-            print(f"Leiden {res_text(k)}, on exact PCA and kNN. {MEASURE_NOTE[m]}\n")
+            print(f"Leiden {res_text(k)}, {ON_GRAPH[stage]}. {MEASURE_NOTE[m]}\n")
             _accuracy_pane(stage, k, m, MOD_COLOUR)
             table(cols(st(stage, k), ["module", "dataset", "size", "cells", "resolution", "n_clusters", "accuracy_ari",
                                        "accuracy_share", "accuracy_jaccard", "homogeneity", "completeness", "modularity"]))
@@ -1002,8 +1018,8 @@ def accuracy(stage):
         print("\n**Per cell type**\n")
         celltype_view(stage, sorted(MOD_COLOUR))
         per_res(lambda k: _quality_pane(stage, k, MOD_COLOUR))
-        sl = runs[runs["varies"].isin(["none", "cluster"]) & runs["pca_seed"].astype(str).isin(["0", "nan"])
-                  & runs["knn_seed"].astype(str).isin(["0", "nan"])]
+        sl = runs[(runs["pca"] == "pc-baseline") & (runs["knn"] == CLUSTER_TABS[stage])
+                  & runs["pca_seed"].astype(str).isin(["0", "nan"]) & runs["knn_seed"].astype(str).isin(["0", "nan"])]
         acc = (sl.groupby(["cluster", "dataset", "subsample", "resolution"])["ari_truth"].median()
                .unstack("resolution").reset_index().rename(columns={"cluster": "module", "subsample": "size"}))
         acc = acc.merge(bounds.rename(columns={"subsample": "size"})[["dataset", "size", "cells"]], on=["dataset", "size"])
@@ -1031,7 +1047,7 @@ def accuracy(stage):
 
 def cost(stage):
     explain("wall", "cpu", "memory", "trace")
-    if stage == "cluster":
+    if is_cl(stage):
         def pane(k):
             print(f"One Leiden run, {res_text(k)}.\n")
             boxes(ob(stage, "cost_s", k), "wall time (s)", MOD_COLOUR, logy=True, note=BOX_NOTE)
@@ -1045,7 +1061,7 @@ def cost(stage):
         boxes(ob(stage, "mem_gb"), "peak memory (GB)", MOD_COLOUR, logy=True)
         table(cols(st(stage), ["module", "dataset", "size", "cells", "cost_s", "cpu_s", "mem_gb"]), 2)
     print("**Memory and CPU over time**\n")
-    trace_plot(stage)
+    trace_plot("cluster" if is_cl(stage) else stage)  # one representative Leiden job per module, either graph
 
 
 def _pipe_intro(k):
@@ -1447,32 +1463,73 @@ cost("knn")
 
 ## Clustering
 
+The Leiden implementations on one fixed input graph each, built by the libraries' own code: scanpy's kNN graph and Seurat's SNN graph.
+
+:::::: {.panel-tabset}
+### kNN graph
+
+Every Leiden implementation on **scanpy's kNN graph**: `nn-baseline`, scanpy's own `neighbors` with exact neighbours (sklearn brute force, k 15) and its UMAP weights, on the exact PCA. One graph, identical for every implementation, so every difference below is Leiden's.
+
 ::::: {.panel-tabset}
-### Stability
+#### Stability
 ```{python}
 #| label: clustering-stability
 #| output: asis
 stability("cluster")
 ```
-### Concordance
+#### Concordance
 ```{python}
 #| label: clustering-concordance
 #| output: asis
 concordance("cluster")
 ```
-### Accuracy
+#### Accuracy
 ```{python}
 #| label: clustering-accuracy
 #| output: asis
 accuracy("cluster")
 ```
-### Cost
+#### Cost
 ```{python}
 #| label: clustering-cost
 #| output: asis
 cost("cluster")
 ```
 :::::
+
+### SNN graph
+
+Every Leiden implementation on **Seurat's SNN graph**: `nn-seurat`, Seurat's own `FindNeighbors` (annoy, k 20, shared-nearest-neighbour weights pruned at 1/15), seed 0, on the exact PCA. One graph, identical for every implementation. Modularity here is on this graph, the one these runs clustered.
+
+_Against the kNN graph tab, more than the weighting differs: k (20 against 15) and the neighbour search (annoy against exact) too. Within a tab every implementation sees identical input; across the tabs, read "scanpy's graph against Seurat's graph". Some implementations meet a graph they were not designed for (Seurat's Louvain normally runs on SNN; scanpy's and rapids' Leiden on UMAP kNN): that is what the two tabs show._
+
+::::: {.panel-tabset}
+#### Stability
+```{python}
+#| label: clustering-snn-stability
+#| output: asis
+stability("cluster-snn")
+```
+#### Concordance
+```{python}
+#| label: clustering-snn-concordance
+#| output: asis
+concordance("cluster-snn")
+```
+#### Accuracy
+```{python}
+#| label: clustering-snn-accuracy
+#| output: asis
+accuracy("cluster-snn")
+```
+#### Cost
+```{python}
+#| label: clustering-snn-cost
+#| output: asis
+cost("cluster-snn")
+```
+:::::
+::::::
 
 ## Full pipeline
 
