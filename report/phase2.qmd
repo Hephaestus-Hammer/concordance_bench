@@ -61,6 +61,7 @@ from matplotlib.patches import Patch
 sys.path.insert(0, str(Path("../analysis").resolve()))
 import figures as fg  # omnicol and the shared figure style
 import dominance as dm  # the deck's dominance relation
+import pca_heat  # the PCA concordance heatmaps (analysis/pca_heat.py)
 
 R = Path(os.environ.get("PHASE2_RESULTS", "../results/phase2"))
 
@@ -860,7 +861,7 @@ def mem_pane(k):
 
 # ---- the four subtabs, one function each, the same for every stage ------------------------
 
-MEASURE_NOTE = {"ari": "Partition agreement: **ARI**.", "jaccard": "Partition agreement: **best-match Jaccard**, with the number of clusters."}
+MEASURE_NOTE = {"ari": "Partition agreement: **ARI**.", "jaccard": "Partition agreement: **best-match Jaccard**."}
 
 
 def _clusters_box(tab, k):
@@ -880,8 +881,7 @@ def stability(stage):
             if len(ob(stage, "downstream_reproducibility" + sfx(m), k)):
                 boxes(ob(stage, "downstream_reproducibility" + sfx(m), k), f"reproducibility ({MNAME[m]}, same seed)",
                       MOD_COLOUR)
-            if m == "jaccard":
-                _clusters_box(stage, k)
+            _clusters_box(stage, k)
             table(cols(st(stage, k), ["module", "dataset", "size", "cells", "resolution", "n_clusters",
                                        "downstream_stability", "downstream_stability_min", "downstream_stability_jaccard",
                                        "downstream_reproducibility", "downstream_reproducibility_jaccard"]))
@@ -908,8 +908,7 @@ def stability(stage):
         print(f"Leiden at {res}. {MEASURE_NOTE[m]}\n")
         boxes(ob(stage, "downstream_stability" + sfx(m), k), f"downstream stability ({MNAME[m]})", MOD_COLOUR,
               note=BOX_NOTE)
-        if m == "jaccard":
-            _clusters_box(stage, k)
+        _clusters_box(stage, k)
         table(cols(st(stage, k), ["module", "dataset", "size", "cells", "resolution", "n_clusters", "downstream_stability",
                                    "downstream_stability_min", "downstream_stability_jaccard",
                                    "downstream_reproducibility", "downstream_reproducibility_jaccard"]))
@@ -947,12 +946,26 @@ def concordance(stage):
             print(f"At {res}, on exact PCA and kNN. {MEASURE_NOTE[m]} Coloured: agreement between two "
                   "implementations (every pair of their seeds).\n")
             _conc(stage, k, MNAME[m], m)
-            if m == "jaccard":
-                _clusters_box(stage, k)
+            _clusters_box(stage, k)
         per_res(pane, measured=True)
         return
     own = {"pca": "pca_agreement", "knn": "knn_shared"}[stage]
     explain("gap", own)
+    if stage == "pca":
+        for _, fig in pca_heat.figures(pca_heat.from_results(R)):
+            show(fig)
+        print("\n_Rows and columns are PCA implementations, not pipelines: every run reads the same input, so "
+              "nothing upstream differs. Cells: the median PCA agreement between two implementations' runs (every "
+              "pair of their seeds). Diagonal: each implementation's own seed floor, the median between its own "
+              "seeds (\"ran once\": no seed, so no floor). Colour: the agreement on a linear scale shared by every "
+              "panel, from the smallest value rounded down to the first decimal up to 1. Black frame: the pair "
+              "agrees less than both implementations agree with themselves._\n")
+        t = stage_conc[stage_conc["stage"] == stage].rename(columns={"subsample": "size"})
+        t = t.assign(cells=[CELLS.get((d, s)) for d, s in zip(t["dataset"], t["size"])])
+        table(cols(t.sort_values(["dataset", "cells", "A", "B"]),
+                   ["dataset", "size", "A", "B", "within A median", "within B median", "between median", "gap A",
+                    "gap B"]), 4)
+        return
     print("Coloured: agreement between two implementations (every pair of their seeds, same upstream).\n")
     _conc(stage, ANY, M[own]["name"].lower())
 
@@ -964,7 +977,7 @@ def _accuracy_pane(tab, k, m, colours, order=None, downstream=False):
     else:
         boxes(ob(tab, "accuracy_jaccard", k), f"{pre}accuracy (Jaccard with the labels)", colours, order=order,
               note=BOX_NOTE)
-        _clusters_box(tab, k)
+    _clusters_box(tab, k)
 
 
 def _quality_pane(tab, k, colours, order=None):
@@ -1363,9 +1376,8 @@ is the median, the whiskers reach 1.5 × the box. The tables of medians fold out
 
 **Partition agreement** (top of the page): every comparison of two partitions (stability,
 reproducibility and concordance of the clusters, accuracy against the labels) is shown either
-as ARI or as best-match Jaccard. The Jaccard views add the number of clusters, which both
-measures depend on, and per-cell-type recovery; homogeneity, completeness, modularity and
-cost do not depend on the toggle.
+as ARI or as best-match Jaccard. The number of clusters, which both measures depend on, is
+shown with either; homogeneity, completeness, modularity and cost do not depend on the toggle.
 
 **Leiden resolution** (a dropdown on every plot that depends on it). Leiden runs at every
 resolution of the sweep; each plot shows one of them. At **each method's best
@@ -1684,4 +1696,3 @@ print("""
 ```
 
 ::::::
-
