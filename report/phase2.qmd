@@ -73,6 +73,12 @@ def tsv(name):
 
 bounds, runs, stages, obs = tsv("bounds"), tsv("runs"), tsv("stages"), tsv("obs")
 pipes, stage_conc = tsv("pipelines"), tsv("stage_concordance")
+# The Full pipeline graph tabs (analysis/phase2.py's PIPELINE_TABS): the pipelines as run ("knn")
+# and their SNN graph twins, kNN swapped for Seurat's SNN graph ("snn"). Results from before the
+# twins have no graph column: all of them are the pipelines as run.
+_graph = pipes["graph"] if "graph" in pipes.columns else pd.Series("knn", index=pipes.index, dtype=object)
+pipes, pipes_snn = pipes[_graph == "knn"], pipes[_graph == "snn"]
+PIPE_TABS = {"pipeline": pipes, "pipeline-snn": pipes_snn}
 celltypes, traces, timing = tsv("celltypes"), tsv("traces"), tsv("time")
 memory = tsv("memory")
 if not len(stages) or "res_key" not in stages.columns or not len(obs):
@@ -101,6 +107,11 @@ ON_GRAPH = {"cluster": "on exact PCA and scanpy's kNN graph (nn-baseline)",
 def is_cl(stage):
     """A Clustering tab (one per input graph)."""
     return stage in CLUSTER_TABS
+
+
+def is_pipe(tab):
+    """A Full pipeline tab (one per graph)."""
+    return tab in PIPE_TABS
 GPU = lambda k: "rapids" in str(k) or "gpu" in str(k) or k == "hybrid"  # noqa: E731
 CELLS = {(r["dataset"], r["subsample"]): r["cells"] for _, r in bounds.iterrows()}
 
@@ -217,7 +228,7 @@ def celltype_view(tab, groups_order):
         return
     tools = [g for g in groups_order if g in set(c["group"])] + sorted(set(c["group"]) - set(groups_order))
     choose(lambda g, m: _celltype_map(c[c["group"] == g], g, m), tools, tools,
-           "Pipeline" if tab == "pipeline" else "Implementation", measured=True)
+           "Pipeline" if is_pipe(tab) else "Implementation", measured=True)
 
 
 def _celltype_map(c, group, m):
@@ -875,8 +886,8 @@ MEASURE_NOTE = {"ari": "Partition agreement: **ARI**.", "jaccard": "Partition ag
 
 
 def _clusters_box(tab, k):
-    boxes(ob(tab, "n_clusters", k), "number of clusters", PIPE_COLOUR if tab == "pipeline" else MOD_COLOUR,
-          order=PIPE_ORDER if tab == "pipeline" else None,
+    boxes(ob(tab, "n_clusters", k), "number of clusters", PIPE_COLOUR if is_pipe(tab) else MOD_COLOUR,
+          order=PIPE_ORDER if is_pipe(tab) else None,
           note=f"_Reference labels: {', '.join(f'{d} {n}' for d, n in bounds.groupby('dataset')['labels'].first().items())}._")
 
 
@@ -1191,24 +1202,26 @@ def dominance_pane(k, m):
     table(pd.DataFrame(rows), title="Dominance at every size")
 
 
-def pipeline_accuracy(k, m):
-    if not len(pipes[pipes["res_key"] == k]):
+def pipeline_accuracy(k, m, tab="pipeline"):
+    p = PIPE_TABS[tab]
+    if not len(p[p["res_key"] == k]):
         print("_No pipeline results at this resolution._\n")
         return
     _pipe_intro(k)
     print(f"{MEASURE_NOTE[m]}\n")
-    _accuracy_pane("pipeline", k, m, PIPE_COLOUR, order=PIPE_ORDER)
+    _accuracy_pane(tab, k, m, PIPE_COLOUR, order=PIPE_ORDER)
 
 
-def accuracy_ecdf(k, m):
+def accuracy_ecdf(k, m, tab="pipeline"):
     """Accuracy over seeds as ECDFs, one per pipeline, at each dataset's largest size: further
     right is better, steeper is more stable. The x axis holds every resolution."""
     metric = "accuracy_share" if m == "ari" else "accuracy_jaccard"
-    o = ob("pipeline", metric, k)
+    o = ob(tab, metric, k)
     if not len(o):
         print("_No pipeline results at this resolution._\n")
         return
-    lim = fixed_lim(obs[(obs["tab"] == "pipeline") & (obs["metric"] == metric)]["value"])
+    # both graph tabs on one x range, so the two tabs compare by position
+    lim = fixed_lim(obs[obs["tab"].isin(list(PIPE_TABS)) & (obs["metric"] == metric)]["value"])
     fig, axes = plt.subplots(1, len(datasets), figsize=(max(6.5, 3.6 * len(datasets)), 3.0), sharey=True, sharex=True,
                              constrained_layout=True, squeeze=False)
     for ax, d in zip(axes[0], datasets):
@@ -1237,9 +1250,9 @@ def accuracy_ecdf(k, m):
           + ("; grey: chance (0) and oracle (1)" if m == "ari" else "") + "._\n")
 
 
-def pipeline_spread(metric, label):
+def pipeline_spread(metric, label, tab="pipeline"):
     def pane(k, m):
-        o = ob("pipeline", metric + sfx(m), k)
+        o = ob(tab, metric + sfx(m), k)
         if not len(o):
             print(f"_No {metric} here (it needs {'seeds' if metric == 'stability' else 'replicate folders'})._\n")
             return
@@ -1255,14 +1268,54 @@ def pipeline_cost(metric, label):
     return pane
 
 
-def pipeline_table(k):
-    p = pipes[pipes["res_key"] == k].rename(columns={"subsample": "size"})
+def pipeline_table(k, tab="pipeline"):
+    p = PIPE_TABS[tab]
+    p = p[p["res_key"] == k].rename(columns={"subsample": "size"})
     if not len(p):
         return
     table(cols(p.sort_values(["dataset", "cells", "pipeline"]),
                ["pipeline", "dataset", "size", "cells", "resolution", "runs", "n_clusters", "accuracy_ari", "accuracy_share",
                 "accuracy_jaccard", "homogeneity", "completeness", "modularity", "stability", "stability_min",
                 "stability_jaccard", "reproducibility", "reproducibility_jaccard", "cost_s", "cpu_s", "mem_gb"]))
+
+
+def pipeline_views(tab):
+    """One Full pipeline graph tab: accuracy, its ECDF, per cell type, stability, reproducibility,
+    homogeneity, completeness and modularity, and every number. The tab of the pipelines as run
+    also has the measures together and the cost per answer (cost is about the pipelines as run;
+    the SNN tab is there to show what the graph does to accuracy)."""
+    as_run = tab == "pipeline"
+    if not len(PIPE_TABS[tab]):
+        print("_No named pipelines in these results: run the pipelines slice (scripts/run_pipelines.sh)._\n"
+              if as_run else
+              "_No SNN graph twins in these results: run the pipelines-snn filters "
+              "(scripts/run_pipelines.sh runs them after the pipelines)._\n")
+        return
+    print("\n**Accuracy**\n")
+    per_res(lambda k, m: pipeline_accuracy(k, m, tab), measured=True)
+    print("\n**Accuracy over seeds (ECDF)**\n")
+    per_res(lambda k, m: accuracy_ecdf(k, m, tab), measured=True)
+    print("\n**Per cell type**\n")
+    celltype_view(tab, PIPE_ORDER)
+    print("\n**Stability (between seeds)**\n")
+    per_res(pipeline_spread("stability", "stability", tab), measured=True)
+    print("\n**Reproducibility (same seed, other folders)**\n")
+    per_res(pipeline_spread("reproducibility", "reproducibility", tab), measured=True)
+    if as_run:
+        print("\n**Stability, accuracy and cost together**\n")
+        per_res(scatter_trio, measured=True)
+    print("\n**Homogeneity, completeness and modularity**\n")
+    per_res(lambda k: _quality_pane(tab, k, PIPE_COLOUR, order=PIPE_ORDER))
+    if as_run:
+        print("\n_Cost per answer: the whole pipeline with Leiden at every resolution of the sweep, so it does "
+              "not depend on the resolution the accuracy is read at._\n")
+        for metric, label in (("cost_s", "wall time per answer, whole sweep (s)"),
+                              ("cpu_s", "CPU time per answer, whole sweep (core-seconds)"),
+                              ("mem_gb", "peak memory per answer, whole sweep (GB)")):
+            print(f"\n**{label[0].upper() + label[1:]}**\n")
+            pipeline_cost(metric, label)(ORACLE)
+    print("\n**All numbers**\n")
+    per_res(lambda k: pipeline_table(k, tab))
 ```
 
 ```{python}
@@ -1535,39 +1588,45 @@ cost("cluster-snn")
 
 The seven named pipelines end to end, as in Ben's deck: accuracy over seeds against the chance
 and oracle bounds, stability, reproducibility, wall time and peak memory per answer; then one
-score and one threshold rule that combine them.
+score and one threshold rule that combine them. Two tabs, like Clustering's: the pipelines as they
+are run, and each with Seurat's SNN graph in place of its own kNN graph.
+
+```{python}
+#| label: full-pipeline-explain
+#| output: asis
+explain("accuracy", "jaccard", "celltype", "stability", "homcom", "modularity", "wall", "cpu", "memory")
+```
+
+:::::: {.panel-tabset}
+### kNN graph
+
+Every named pipeline **as it is run**, on its own kNN stage's graph: UMAP-weighted kNN graphs for
+baseline, scanpy-defaults, tuned-cpu, all-gpu and hybrid; their libraries' SNN graphs for
+seurat-defaults and brisc-defaults.
 
 ```{python}
 #| label: full-pipeline
 #| output: asis
-explain("accuracy", "jaccard", "celltype", "stability", "homcom", "modularity", "wall", "cpu", "memory")
-if not len(pipes):
-    print("_No named pipelines in these results: run the pipelines slice (scripts/run_pipelines.sh)._\n")
-else:
-    print("\n**Accuracy**\n")
-    per_res(pipeline_accuracy, measured=True)
-    print("\n**Accuracy over seeds (ECDF)**\n")
-    per_res(accuracy_ecdf, measured=True)
-    print("\n**Per cell type**\n")
-    celltype_view("pipeline", PIPE_ORDER)
-    print("\n**Stability (between seeds)**\n")
-    per_res(pipeline_spread("stability", "stability"), measured=True)
-    print("\n**Reproducibility (same seed, other folders)**\n")
-    per_res(pipeline_spread("reproducibility", "reproducibility"), measured=True)
-    print("\n**Stability, accuracy and cost together**\n")
-    per_res(scatter_trio, measured=True)
-    print("\n**Homogeneity, completeness and modularity**\n")
-    per_res(lambda k: _quality_pane("pipeline", k, PIPE_COLOUR, order=PIPE_ORDER))
-    print("\n_Cost per answer: the whole pipeline with Leiden at every resolution of the sweep, so it does "
-          "not depend on the resolution the accuracy is read at._\n")
-    for metric, label in (("cost_s", "wall time per answer, whole sweep (s)"),
-                          ("cpu_s", "CPU time per answer, whole sweep (core-seconds)"),
-                          ("mem_gb", "peak memory per answer, whole sweep (GB)")):
-        print(f"\n**{label[0].upper() + label[1:]}**\n")
-        pipeline_cost(metric, label)(ORACLE)
-    print("\n**All numbers**\n")
-    per_res(pipeline_table)
+pipeline_views("pipeline")
 ```
+
+### SNN graph
+
+Every named pipeline with its kNN stage swapped for **Seurat's SNN graph**: `nn-seurat`, Seurat's
+own `FindNeighbors` (annoy, k 20, shared-nearest-neighbour weights pruned at 1/15) on the
+pipeline's own PCA, then the pipeline's own Leiden, matched seeds. seurat-defaults is its own twin,
+so it is the same in both tabs. Modularity is on the exact kNN graph, as in the other tab.
+
+_As in the Clustering tabs, more than the weighting changes: k (20 against 15) and the neighbour
+search (annoy against each pipeline's own) too. Read the two tabs as "each pipeline's own graph
+against Seurat's graph", the graph the reference labels were made with._
+
+```{python}
+#| label: full-pipeline-snn
+#| output: asis
+pipeline_views("pipeline-snn")
+```
+::::::
 
 ### Where the time goes
 

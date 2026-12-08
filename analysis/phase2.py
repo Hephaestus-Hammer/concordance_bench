@@ -35,8 +35,12 @@ docs/phase2-plan.md's; in short:
   concordance       between two implementations: the median agreement between their runs
                     against each one's own seed floor (median agreement between its own runs);
                     gap = floor - between. No significance tests.
-  named pipelines   baseline, scanpy-defaults, tuned-cpu, all-gpu, hybrid (PIPELINES), with
-                    matched seeds: seed i at every seeded stage
+  named pipelines   baseline, scanpy-defaults, tuned-cpu, all-gpu, hybrid, seurat-defaults,
+                    brisc-defaults (PIPELINES), with matched seeds: seed i at every seeded stage.
+                    Two graph tabs, like Clustering's: "pipeline", each as it is run (graph
+                    "knn"); "pipeline-snn", each with its kNN stage swapped for Seurat's SNN
+                    graph (nn-seurat, PIPELINES_SNN; graph "snn"). Time and memory breakdowns
+                    are of the pipelines as run only
 
     python analysis/phase2.py --from_out out-phase2 [out-phase2-rep1 ...] --output_dir results/phase2
 
@@ -55,7 +59,7 @@ Outputs (phase2_<name>.tsv):
                             cost: the stage tabs' summary
   answers                   every answer: wall time per stage and in total, cold start; per
                             resolution (scope "single") and for the whole sweep (scope "sweep")
-  pipelines                 named pipeline x dataset x size x res_key: accuracy, stability,
+  pipelines                 named pipeline x graph x dataset x size x res_key: accuracy, stability,
                             reproducibility, cost, log10 cost against the fastest
   pipelines_runs            the named pipelines' runs per res_key (accuracy distributions)
   celltypes                 per cell type (reference label): its best-match Jaccard with the
@@ -119,6 +123,13 @@ PIPELINES = {  # keep in step with scripts/make_filters.py
     "seurat-defaults": ("pc-seurat", "nn-seurat", "cl-seurat"),
     "brisc-defaults":  ("pc-brisc", "nn-brisc", "cl-brisc"),
 }
+# The Full pipeline section's SNN graph tab: every named pipeline with its kNN stage swapped for
+# Seurat's SNN graph (nn-seurat), PCA and Leiden its own, matched seeds; the carry-over of the
+# Clustering tabs to whole pipelines. seurat-defaults is its own twin. Keep in step with
+# scripts/make_filters.py (filters/phase2/pipelines-snn/).
+SNN_GRAPH = CLUSTER_TABS["cluster-snn"]
+PIPELINES_SNN = {name: (pca, SNN_GRAPH, cl) for name, (pca, _, cl) in PIPELINES.items()}
+PIPELINE_TABS = {"pipeline": ("knn", PIPELINES), "pipeline-snn": ("snn", PIPELINES_SNN)}  # obs tab -> graph, pipelines
 
 
 # ---- identity ------------------------------------------------------------------------
@@ -1030,12 +1041,13 @@ def traces(rt, runs, bounds):
     return pd.DataFrame(out)
 
 
-def named_pipeline_runs(runs):
-    """The named pipelines' runs with matched seeds (seed i at every seeded stage), tagged."""
+def named_pipeline_runs(runs, pipelines=PIPELINES):
+    """The named pipelines' runs with matched seeds (seed i at every seeded stage), tagged;
+    pipelines=PIPELINES_SNN for their SNN graph twins."""
     seeded = {m for col, scol in (("pca", "pca_seed"), ("knn", "knn_seed"), ("cluster", "cluster_seed"))
               for m, g in runs.groupby(col) if g[scol].nunique() > 1}
     out = []
-    for name, mods in PIPELINES.items():
+    for name, mods in pipelines.items():
         g = runs[(runs["pca"] == mods[0]) & (runs["knn"] == mods[1]) & (runs["cluster"] == mods[2])]
         for i, r in g.iterrows():
             s = {r[sc] for m, sc in zip(mods, ("pca_seed", "knn_seed", "cluster_seed")) if m in seeded}
@@ -1046,10 +1058,13 @@ def named_pipeline_runs(runs):
     return t
 
 
-def pipelines_summary(named, bounds, stab, repro, ans, stab_obs=None, repro_obs=None, obs=None, ct_rows=None):
+def pipelines_summary(named, bounds, stab, repro, ans, stab_obs=None, repro_obs=None, obs=None, ct_rows=None,
+                      tab="pipeline"):
     """Named pipeline x dataset x size x res_key. The cost of an answer is always the whole sweep
     (PCA + kNN + Leiden at every resolution): a pipeline is run with a resolution sweep, so
-    that is its cost at whatever resolution its accuracy is read."""
+    that is its cost at whatever resolution its accuracy is read. tab: "pipeline" (as run) or
+    "pipeline-snn" (the SNN graph twins), the obs and cell-type tab, and the "graph" column."""
+    graph = PIPELINE_TABS[tab][0]
     b = bounds.set_index(["dataset", "subsample"]) if len(bounds) else pd.DataFrame()
     grid = sorted(named["resolution"].dropna().unique()) if len(named) else []
     rows, at_res = [], []
@@ -1067,7 +1082,7 @@ def pipelines_summary(named, bounds, stab, repro, ans, stab_obs=None, repro_obs=
             c = a[a["scope"] == "sweep"]  # the whole sweep, at every res_key
             if obs is not None:
                 cells = b.at[(d, s), "cells"] if (d, s) in b.index else np.nan
-                base = {"tab": "pipeline", "group": name, "dataset": d, "subsample": s, "cells": cells, "res_key": key}
+                base = {"tab": tab, "group": name, "dataset": d, "subsample": s, "cells": cells, "res_key": key}
                 obs.extend({**base, "metric": "accuracy_share", "value": _share(x, oracle), "cold_start": False}
                            for x in at["ari_truth"])
                 for metric, po in (("stability", stab_obs), ("reproducibility", repro_obs)):
@@ -1083,14 +1098,15 @@ def pipelines_summary(named, bounds, stab, repro, ans, stab_obs=None, repro_obs=
                         obs.extend({**base, "metric": metric, "value": float(x), "cold_start": False}
                                    for x in at[col] if np.isfinite(x))
                 if ct_rows is not None:
-                    ct_rows.append(("pipeline", name, d, s, cells, key, at.index))
+                    ct_rows.append((tab, name, d, s, cells, key, at.index))
                 w = warm(c) if len(c) else c
                 for metric, col in (("cost_s", "wall_s"), ("cpu_s", "cpu_s"), ("mem_gb", "mem_gb")):
                     obs.extend({**base, "metric": metric, "value": float(x), "cold_start": bool(cs)}
                                for x, cs in zip(w[col], w["cold_start"]) if np.isfinite(x))
             rows.append({"dataset": d, "subsample": s,
                          "cells": b.at[(d, s), "cells"] if (d, s) in b.index else np.nan,
-                         "pipeline": name, "modules": pipeline, "res_key": key, "resolution": res,
+                         "pipeline": name, "graph": graph, "modules": pipeline, "res_key": key,
+                         "resolution": res,
                          "runs": len(at), "accuracy_ari": float(at["ari_truth"].median()),
                          "accuracy_q10": float(at["ari_truth"].quantile(0.1)),
                          "accuracy_q90": float(at["ari_truth"].quantile(0.9)),
@@ -1179,8 +1195,14 @@ def main():
         ans = answers(runs, rt, cold)
         obs, ct_rows = [], []
         stages = stages_summary(runs, bounds, pca, pca_pairs, knn, knn_pairs, rt, cold, obs, celltypes, ct_rows)
-        named = named_pipeline_runs(runs)
-        pipes, pipe_runs = pipelines_summary(named, bounds, stab, repro, ans, stab_obs, repro_obs, obs, ct_rows)
+        named = named_pipeline_runs(runs)  # as run: the time and memory breakdowns are of these
+        pipes, pipe_runs = [], []
+        for tab, (graph, pipelines) in PIPELINE_TABS.items():
+            p_, pr_ = pipelines_summary(named_pipeline_runs(runs, pipelines), bounds, stab, repro, ans,
+                                        stab_obs, repro_obs, obs, ct_rows, tab)
+            pipes.append(p_)
+            pipe_runs.append(pr_.assign(graph=graph) if len(pr_) else pr_)
+        pipes, pipe_runs = pd.concat(pipes, ignore_index=True), pd.concat(pipe_runs)
         cts = celltype_table(runs, celltypes, ct_rows)
         obs = pd.concat([pd.DataFrame(obs), concordance_obs(stage_conc, bounds)], ignore_index=True)
         stage_conc = stage_conc.drop(columns=[c for c in stage_conc.columns if c.startswith("_")])

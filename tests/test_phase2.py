@@ -335,7 +335,7 @@ def snn(tmp_path_factory):
     pca, knn = phase2.add_cost(pca, rt, cold), phase2.add_cost(knn, rt, cold)
     obs = []
     stages = phase2.stages_summary(runs, bounds, pca, pca_pairs, knn, knn_pairs, rt, cold, obs)
-    return dict(df=df, runs=runs, stages=stages, obs=pd.DataFrame(obs))
+    return dict(df=df, runs=runs, bounds=bounds, stages=stages, obs=pd.DataFrame(obs))
 
 
 def test_cluster_tabs_are_one_graph_each(snn):
@@ -372,3 +372,28 @@ def test_snn_tab_summary_and_concordance(snn):
     c = phase2.cluster_concordance(snn["runs"], "cluster-snn")
     assert set(c["stage"]) == {"cluster-snn"} and set(c["res_key"]) == {"oracle", "0.5", "1", "2"}
     assert set(zip(c["A"], c["B"])) == {("cl-baseline", "cl-rapids")}
+
+
+def test_pipeline_snn_twins(snn):
+    """The Full pipeline SNN tab: each named pipeline with Seurat's graph in place of its kNN,
+    matched seeds, tagged graph "snn" and obs tab "pipeline-snn"; the pipelines as run untouched."""
+    runs = snn["runs"]
+    assert phase2.PIPELINES_SNN["tuned-cpu"] == ("pc-randomized", "nn-seurat", "cl-baseline")
+    assert phase2.PIPELINES_SNN["seurat-defaults"] == phase2.PIPELINES["seurat-defaults"]  # its own twin
+    so, ro = phase2.pair_obs(runs, phase2.KEY, True), phase2.pair_obs(runs, phase2.KEY, False)
+    stab, repro = phase2.summarise_pairs(so, phase2.KEY), phase2.summarise_pairs(ro, phase2.KEY)
+    rt = phase2.rs.runtimes(snn["df"])[0]
+    ans = phase2.answers(runs, rt, phase2.cold_starts(rt))
+    obs, ct = [], []
+    twins = phase2.named_pipeline_runs(runs, phase2.PIPELINES_SNN)
+    assert set(twins["knn"]) == {"nn-seurat"}
+    p, pr = phase2.pipelines_summary(twins, snn["bounds"], stab, repro, ans, so, ro, obs, ct, tab="pipeline-snn")
+    # baseline's twin is slice-cluster-snn's seed-0 graph: one matched-seed run per folder (seed 0)
+    assert set(p["pipeline"]) == {"baseline", "tuned-cpu", "all-gpu"} and set(p["graph"]) == {"snn"}
+    row = p.query("pipeline == 'tuned-cpu' and dataset == 'dsA' and subsample == 'in-small' and res_key == 'oracle'")
+    assert row["runs"].iloc[0] == 2 * 4  # 4 matched seeds x 2 folders
+    assert p.query("pipeline == 'baseline' and res_key == 'oracle'")["runs"].eq(2).all()
+    assert {o["tab"] for o in obs} == {"pipeline-snn"} and {c[0] for c in ct} == {"pipeline-snn"}
+    assert len(pr) == p["runs"].sum()
+    # the pipelines as run never pick up a run on Seurat's graph (none of theirs uses it here)
+    assert "nn-seurat" not in set(phase2.named_pipeline_runs(runs)["knn"])
