@@ -458,20 +458,32 @@ def stage_concordance(stage, t, items, sim, by=("dataset", "subsample")):
     """Every pair of modules of one stage, per group (dataset and size; Leiden also resolution):
     the median agreement between their runs against each one's own seed floor, the median
     agreement between its own runs (undefined, not 1, for a module that ran once). Runs are
-    compared within one output folder and upstream only."""
+    compared within one output folder and upstream only.
+
+    Each pair of runs is compared once (memo): a module's seed floor is the same comparisons
+    for every module it is paired with, so they are not recomputed per pair. `items` must
+    return the same object for the same run (the callers cache them), which the memo keys on;
+    the order of the two runs is kept, so an asymmetric `sim` gives what it always did."""
     rows = []
+    memo = {}
+
+    def sim_once(x, y):
+        key = (id(x), id(y))
+        if key not in memo:
+            memo[key] = sim(x, y)
+        return memo[key]
+
     for k, g in t.groupby(list(by)):
-        mods = {m: gm for m, gm in g.groupby("module")}
+        # each module's runs per (output folder, upstream), in table order
+        mods = {m: {key: [items(r) for _, r in gs.iterrows()]
+                    for key, gs in gm.groupby(["run", "upstream"], sort=False, dropna=False)}
+                for m, gm in g.groupby("module")}
         for a, b in itertools.combinations(sorted(mods), 2):
-            strata = []
-            for key in sorted(set(zip(mods[a]["run"], mods[a]["upstream"])) & set(zip(mods[b]["run"], mods[b]["upstream"]))):
-                ra = [items(r) for _, r in mods[a][(mods[a]["run"] == key[0]) & (mods[a]["upstream"] == key[1])].iterrows()]
-                rb = [items(r) for _, r in mods[b][(mods[b]["run"] == key[0]) & (mods[b]["upstream"] == key[1])].iterrows()]
-                strata.append((ra, rb))
+            strata = [(mods[a][key], mods[b][key]) for key in sorted(set(mods[a]) & set(mods[b]))]
             if not strata:
                 continue
-            between = [sim(x, y) for ra, rb in strata for x in ra for y in rb]
-            within = {side: [sim(x, y) for st in strata for x, y in itertools.combinations(st[i], 2)]
+            between = [sim_once(x, y) for ra, rb in strata for x in ra for y in rb]
+            within = {side: [sim_once(x, y) for st in strata for x, y in itertools.combinations(st[i], 2)]
                       for side, i in (("A", 0), ("B", 1))}
             med = {side: float(np.median(w)) if w else np.nan for side, w in within.items()}
             bmed = float(np.median(between))
@@ -500,6 +512,7 @@ def pca_concordance(pca):
 
 def knn_concordance(knn):
     cache, order = {}, {}
+    per_cell, near = {}, {}  # per graph: neighbours per cell; its k nearest (sorted once, not per pair)
 
     def items(r):
         if r["dir"] not in cache:
@@ -509,8 +522,17 @@ def knn_concordance(knn):
             cache[r["dir"]] = cc.align_graph(g, cells, order[key])
         return cache[r["dir"]]
 
-    def sim(x, y):
-        return float(cc.knn_shared_fraction(x, y).mean())
+    def nearest(g, k):
+        if (id(g), k) not in near:
+            near[(id(g), k)] = cc.nearest(g, k)
+        return near[(id(g), k)]
+
+    def sim(x, y):  # = cc.knn_shared_fraction(x, y), with both graphs' nearest neighbours reused
+        for g in (x, y):
+            if id(g) not in per_cell:
+                per_cell[id(g)] = cc.neighbours_per_cell(g)
+        k = min(per_cell[id(x)], per_cell[id(y)])
+        return float(cc.knn_shared_fraction(x, y, k, nearest(x, k), nearest(y, k)).mean())
 
     return stage_concordance("knn", knn, items, sim) if len(knn) else pd.DataFrame()
 
@@ -529,18 +551,27 @@ def cluster_concordance(runs, tab="cluster"):
     if not len(sl):
         return pd.DataFrame()
     t = sl.assign(module=sl["cluster"], upstream=sl["pca"] + " > " + sl["knn"], dir=sl["cluster_dir"])
-    cache = {}
+    cache, own = {}, {}  # labels per clustering; their integer codes in their own cell order
 
     def items(r):
         if r["path"] not in cache:
             cache[r["path"]] = cc.read_clusters(r["path"])
         return cache[r["path"]]
 
+    def coded(x, y):
+        """codes(x), codes(y.reindex(x.index)): each clustering coded once, not per pair (when
+        both list the cells in the same order, as runs on one upstream do, the reindex is a no-op)."""
+        for z in (x, y):
+            if id(z) not in own:
+                own[id(z)] = cc.codes(z)
+        b = own[id(y)] if y.index.equals(x.index) else cc.codes(y.reindex(x.index))
+        return own[id(x)], b
+
     def sim(x, y):
-        return cc.ari(cc.codes(x), cc.codes(y.reindex(x.index)))
+        return cc.ari(*coded(x, y))
 
     def sim_j(x, y):
-        return cc.jaccard(cc.codes(x), cc.codes(y.reindex(x.index)))
+        return cc.jaccard(*coded(x, y))
 
     by = ("dataset", "subsample", "resolution")
     c = pd.concat([stage_concordance(tab, t, items, sim, by=by).assign(measure="ari"),
