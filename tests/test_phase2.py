@@ -174,7 +174,7 @@ def test_stage_concordance_on_the_stages_own_measure(t):
 def test_leiden_concordance_per_resolution_and_at_the_baseline_oracle(t):
     c = phase2.cluster_concordance(t["runs"])
     assert set(c["res_key"]) == {"oracle", "0.5", "1", "2"}
-    for measure in ("ari", "jaccard"):
+    for measure in ("ari", "jaccard", "nvi"):
         row = c[(c["A"] == "cl-baseline") & (c["B"] == "cl-rapids") & (c["dataset"] == "dsA")
                 & (c["subsample"] == "in-small") & (c["res_key"] == "oracle") & (c["measure"] == measure)]
         assert len(row) == 1 and row["resolution"].iloc[0] == 1.0
@@ -284,12 +284,13 @@ def test_celltype_ari_matches_sklearn_on_the_best_cluster():
     rng = np.random.default_rng(1)
     a = cc.codes(pd.Series(rng.integers(0, 4, 400)))
     b = cc.codes(pd.Series(np.where(rng.random(400) < 0.8, a, rng.integers(0, 6, 400))))
-    j, r = cc.celltype_scores(a, b)
+    j, r, nv = cc.celltype_scores(a, b)
     jb, _ = cc.jaccard_best_match(a, b)
     assert np.allclose(j, jb)
     for li in range(a.max() + 1):
         js = [((a == li) & (b == k)).sum() / ((a == li) | (b == k)).sum() for k in range(b.max() + 1)]
         assert r[li] == pytest.approx(adjusted_rand_score(a == li, b == int(np.argmax(js))))
+        assert nv[li] == pytest.approx(cc.nvi((a == li).astype(int), (b == int(np.argmax(js))).astype(int)))
     exact = cc.celltype_scores(a, a)[1]
     assert np.allclose(exact, 1.0)
 
@@ -413,3 +414,19 @@ def test_brisc_clusters_its_own_snn_graph():
     assert phase2.PIPELINES_SNN["brisc-defaults"] == phase2.PIPELINES["brisc-defaults"]
     assert phase2.PIPELINES_SNN["seurat-defaults"] == phase2.PIPELINES["seurat-defaults"]
     assert phase2.PIPELINES_SNN["scanpy-defaults"][1] == "nn-seurat"
+
+
+def test_nvi_agreement():
+    """1 - NVI = I / H(joint): 1 for identical partitions (relabelled too), about 0 for independent
+    ones, and sklearn's mutual information over the joint entropy."""
+    from scipy.stats import entropy
+    from sklearn.metrics import mutual_info_score
+    cc = phase2.cc
+    rng = np.random.default_rng(3)
+    a = rng.integers(0, 6, 2000)
+    assert cc.nvi(a, a) == 1.0 and cc.nvi(a, (a + 3) % 6) == pytest.approx(1.0)
+    assert cc.nvi(a, rng.integers(0, 6, 2000)) < 0.01
+    b = np.where(rng.random(2000) < 0.6, a, rng.integers(0, 4, 2000))
+    joint = entropy(pd.crosstab(a, b).to_numpy().ravel())
+    assert cc.nvi(a, b) == pytest.approx(mutual_info_score(a, b) / joint)
+    assert cc.nvi(np.zeros(5, int), np.zeros(5, int)) == 1.0

@@ -1,4 +1,4 @@
-"""Concordance between runs and seeds: PCA |cos| and subspace, kNN overlap, ARI.
+"""Concordance between runs and seeds: PCA |cos| and subspace, kNN overlap, ARI, Jaccard, 1 - NVI.
 
 Every metric here is defined in docs/metrics.md. Once proven, this becomes the
 modules/concordance.py stage.
@@ -216,10 +216,11 @@ def jaccard_best_match(a, b):
 
 
 def celltype_scores(a, b):
-    """Per cluster of a (a reference label): (best-match Jaccard, one-vs-rest ARI), both against
-    the cluster of b that matches it best by Jaccard. The ARI is that of the two-way splits
-    {in the label, not} and {in that cluster, not}: 1 when the cluster is exactly the cell type,
-    about 0 when it is no better than chance, defined for every label however small. Integer codes."""
+    """Per cluster of a (a reference label): (best-match Jaccard, one-vs-rest ARI, one-vs-rest
+    1 - NVI), all against the cluster of b that matches it best by Jaccard. The ARI and 1 - NVI
+    are those of the two-way splits {in the label, not} and {in that cluster, not}: 1 when the
+    cluster is exactly the cell type, about 0 when it is no better than chance, defined for every
+    label however small. Integer codes."""
     n, sa, sb = _contingency(a, b)
     c = n.tocoo()
     j = c.data / (sa[c.row] + sb[c.col] - c.data)
@@ -242,7 +243,38 @@ def celltype_scores(a, b):
     top = (rows + cols) / 2 - expected
     with np.errstate(invalid="ignore", divide="ignore"):
         best_ari = np.where(top > 0, (index - expected) / top, np.nan)
-    return best_j, best_ari
+    # 1 - NVI of the same 2 x 2 table: I / H(joint), from its four cells and their margins
+    p = cells / N
+    pa, pb = np.stack([ai, N - ai]) / N, np.stack([bj, N - bj]) / N
+    h_joint = -_xlogx(p).sum(axis=0)
+    mi = -_xlogx(pa).sum(axis=0) - _xlogx(pb).sum(axis=0) - h_joint  # I = H(a) + H(b) - H(a, b)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        best_nvi = np.where(h_joint > 0, np.clip(mi / h_joint, 0, 1), 1.0)
+    return best_j, best_ari, best_nvi
+
+
+def _xlogx(p):
+    """p log p, 0 where p is 0 (natural log)."""
+    p = np.asarray(p, dtype=np.float64)
+    out = np.zeros_like(p)
+    nz = p > 0
+    out[nz] = p[nz] * np.log(p[nz])
+    return out
+
+
+def nvi(a, b):
+    """1 - NVI, the normalised variation of information as an agreement: I(a; b) / H(a, b), with
+    VI = H(a | b) + H(b | a) = H(a, b) - I(a; b) and NVI = VI / H(a, b). In [0, 1]; 1 for identical
+    partitions, 0 for independent ones. A true distance before the 1 - (unlike NMI's
+    normalisations); every cell counts the same, so it is not dominated by pairs in the largest
+    clusters as ARI is. Integer codes."""
+    n, sa, sb = _contingency(a, b)
+    total = float(sa.sum())
+    h_joint = -_xlogx(n.data / total).sum()
+    if h_joint == 0:  # one cluster each: identical
+        return 1.0
+    mi = -_xlogx(sa / total).sum() - _xlogx(sb / total).sum() - h_joint  # I = H(a) + H(b) - H(a, b)
+    return float(np.clip(mi / h_joint, 0.0, 1.0))
 
 
 def jaccard(a, b):

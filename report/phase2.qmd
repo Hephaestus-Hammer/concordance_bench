@@ -85,8 +85,12 @@ if not len(stages) or "res_key" not in stages.columns or not len(obs):
     raise RuntimeError(f"no per-resolution phase2_stages.tsv / phase2_obs.tsv in {R}: run analysis/phase2.py first")
 
 ORACLE, ANY = "oracle", "*"
-MEASURES = ["ari", "jaccard"]  # the partition-agreement toggle
-MNAME = {"ari": "ARI", "jaccard": "Jaccard"}
+MEASURES = ["ari", "jaccard", "nvi"]  # the partition-agreement toggle
+MNAME = {"ari": "ARI", "jaccard": "Jaccard", "nvi": "1 − NVI"}
+# accuracy against the labels per measure: ARI as a share of the oracle, the others as they are
+ACC_METRIC = {"ari": "accuracy_share", "jaccard": "accuracy_jaccard", "nvi": "accuracy_nvi"}
+ACC_LABEL = {"ari": "accuracy (ARI, share of oracle)", "jaccard": "accuracy (Jaccard with the labels)",
+             "nvi": "accuracy (1 − NVI with the labels)"}
 RES_KEYS = [ORACLE] + sorted((k for k in stages["res_key"].unique() if k != ORACLE), key=float)
 datasets = sorted(stages["dataset"].unique())
 PIPE_ORDER = ["baseline", "scanpy-defaults", "tuned-cpu", "all-gpu", "hybrid", "seurat-defaults", "brisc-defaults"]
@@ -235,7 +239,7 @@ def celltype_view(tab, groups_order):
 
 
 def _celltype_map(c, group, m):
-    col = "ari" if m == "ari" and "ari" in c else "jaccard"
+    col = m if m in ("ari", "nvi") and m in c and c[m].notna().any() else "jaccard"
     keys = [k for k in RES_KEYS if k in set(c["res_key"])]
     for d in datasets:
         x = c[c["dataset"] == d]
@@ -261,7 +265,8 @@ def _celltype_map(c, group, m):
         ax.set_title(f"{group} · {d} · {x['cells'].iloc[0] / 1000:g}k cells · per cell type (cells)", loc="left",
                      fontsize=8)
         fig.colorbar(im, ax=ax, shrink=0.6,
-                     label="ARI, cell type vs its best cluster" if col == "ari" else "Jaccard with best cluster")
+                     label={"ari": "ARI, cell type vs its best cluster", "nvi": "1 − NVI, cell type vs its best cluster",
+                            "jaccard": "Jaccard with best cluster"}[col])
         show(fig)
 
 
@@ -339,7 +344,7 @@ def per_res(fn, measured=False):
 
 
 def sfx(m):
-    return "_jaccard" if m == "jaccard" else ""
+    return f"_{m}" if m in ("jaccard", "nvi") else ""
 
 
 def res_text(k, own="each at its own oracle resolution"):
@@ -529,6 +534,18 @@ metric("jaccard", "Best-match Jaccard", "every Stability, Concordance and Accura
        [("a, b", "two partitions of the same cells (two runs, or a run and the reference labels)"),
         ("A, B", "a cluster (a set of cells) of a and of b"), ("|a|", "the number of clusters of a")],
        "0 to 1; 1 = identical; higher is better")
+metric("nvi", "1 − NVI (normalised variation of information)",
+       "every Stability, Concordance and Accuracy view under the 1 − NVI toggle",
+       "How much one partition tells about the other, in information terms: the mutual information "
+       "of the two partitions over their joint entropy. 1 − NVI is the normalised variation of "
+       "information (Vinh, Epps and Bailey 2010; NVI is a true distance) turned into an agreement, so "
+       "higher is better as for ARI and Jaccard. Every cell counts the same, so unlike ARI it is not "
+       "dominated by pairs in the largest clusters; splitting one cluster in two costs less the smaller "
+       "that cluster is. Always read with the number of clusters.",
+       r"1 - \mathrm{NVI}(a,b) = \frac{I(a;b)}{H(a,b)},\quad I(a;b) = H(a) + H(b) - H(a,b),\quad H(a,b) = -\sum_{ij} \frac{n_{ij}}{n}\log\frac{n_{ij}}{n}",
+       [("n_{ij}", "cells in cluster i of a and cluster j of b"), ("n", "the number of cells"),
+        ("H(a), H(b)", "the entropies of the cluster sizes of a and of b"), ("I(a;b)", "their mutual information")],
+       "0 to 1; 0 = independent partitions, 1 = identical; higher is better")
 metric("n_clusters", "Number of clusters", "next to every Jaccard view, Accuracy tables",
        "How many clusters the run found. Agreement measures depend on it: coarse partitions agree with "
        "each other more easily, and a partition finer or coarser than the labels cannot match them well.",
@@ -885,7 +902,8 @@ def mem_pane(k):
 
 # ---- the four subtabs, one function each, the same for every stage ------------------------
 
-MEASURE_NOTE = {"ari": "Partition agreement: **ARI**.", "jaccard": "Partition agreement: **best-match Jaccard**."}
+MEASURE_NOTE = {"ari": "Partition agreement: **ARI**.", "jaccard": "Partition agreement: **best-match Jaccard**.",
+                "nvi": "Partition agreement: **1 − NVI** (normalised variation of information, as an agreement)."}
 
 
 def _clusters_box(tab, k):
@@ -896,7 +914,7 @@ def _clusters_box(tab, k):
 
 def stability(stage):
     if is_cl(stage):
-        explain("stability", "ari", "jaccard", "worst")
+        explain("stability", "ari", "jaccard", "nvi", "worst")
 
         def pane(k, m):
             print(f"Leiden at {res_text(k).replace('at ', '')}, {ON_GRAPH[stage]}. {MEASURE_NOTE[m]}\n")
@@ -907,8 +925,9 @@ def stability(stage):
                       MOD_COLOUR)
             _clusters_box(stage, k)
             table(cols(st(stage, k), ["module", "dataset", "size", "cells", "resolution", "n_clusters",
-                                       "downstream_stability", "downstream_stability_min", "downstream_stability_jaccard",
-                                       "downstream_reproducibility", "downstream_reproducibility_jaccard"]))
+                                       "downstream_stability", "downstream_stability_min", "downstream_stability_jaccard", "downstream_stability_nvi",
+                                       "downstream_reproducibility", "downstream_reproducibility_jaccard",
+                                       "downstream_reproducibility_nvi"]))
         per_res(pane, measured=True)
         return
     own = "pca_agreement" if stage == "pca" else "knn_shared"
@@ -925,7 +944,7 @@ def stability(stage):
         boxes(ob(stage, "stage_reproducibility"), f"reproducibility ({measure})", MOD_COLOUR)
     table(cols(t, ["module", "dataset", "size", "cells", "stage_stability", "stage_reproducibility"]))
     print("#### Downstream: the final clusters\n")
-    explain("downstream", "jaccard", "worst")
+    explain("downstream", "jaccard", "nvi", "worst")
 
     def pane(k, m):
         res = ("the baseline pipeline's oracle resolution" if k == ORACLE else f"resolution {k}")
@@ -934,8 +953,9 @@ def stability(stage):
               note=BOX_NOTE)
         _clusters_box(stage, k)
         table(cols(st(stage, k), ["module", "dataset", "size", "cells", "resolution", "n_clusters", "downstream_stability",
-                                   "downstream_stability_min", "downstream_stability_jaccard",
-                                   "downstream_reproducibility", "downstream_reproducibility_jaccard"]))
+                                   "downstream_stability_min", "downstream_stability_jaccard", "downstream_stability_nvi",
+                                   "downstream_reproducibility", "downstream_reproducibility_jaccard",
+                                       "downstream_reproducibility_nvi"]))
     per_res(pane, measured=True)
 
 
@@ -963,7 +983,7 @@ def concordance(stage):
         print("_No pairs of implementations here._\n")
         return
     if is_cl(stage):
-        explain("gap", "ari", "jaccard")
+        explain("gap", "ari", "jaccard", "nvi")
 
         def pane(k, m):
             res = "the baseline Leiden's oracle resolution on this graph" if k == ORACLE else f"resolution {k}"
@@ -996,11 +1016,7 @@ def concordance(stage):
 
 def _accuracy_pane(tab, k, m, colours, order=None, downstream=False):
     pre = "downstream " if downstream else ""
-    if m == "ari":
-        boxes(ob(tab, "accuracy_share", k), f"{pre}accuracy (ARI, share of oracle)", colours, order=order, note=BOX_NOTE)
-    else:
-        boxes(ob(tab, "accuracy_jaccard", k), f"{pre}accuracy (Jaccard with the labels)", colours, order=order,
-              note=BOX_NOTE)
+    boxes(ob(tab, ACC_METRIC[m], k), f"{pre}{ACC_LABEL[m]}", colours, order=order, note=BOX_NOTE)
     _clusters_box(tab, k)
 
 
@@ -1021,13 +1037,13 @@ def _quality_pane(tab, k, colours, order=None):
 
 def accuracy(stage):
     if is_cl(stage):
-        explain("accuracy", "jaccard", "n_clusters", "celltype", "homcom", "modularity", "oracle_res")
+        explain("accuracy", "jaccard", "nvi", "n_clusters", "celltype", "homcom", "modularity", "oracle_res")
 
         def pane(k, m):
             print(f"Leiden {res_text(k)}, {ON_GRAPH[stage]}. {MEASURE_NOTE[m]}\n")
             _accuracy_pane(stage, k, m, MOD_COLOUR)
             table(cols(st(stage, k), ["module", "dataset", "size", "cells", "resolution", "n_clusters", "accuracy_ari",
-                                       "accuracy_share", "accuracy_jaccard", "homogeneity", "completeness", "modularity"]))
+                                       "accuracy_share", "accuracy_jaccard", "accuracy_nvi", "homogeneity", "completeness", "modularity"]))
         per_res(pane, measured=True)
         print("\n**Per cell type**\n")
         celltype_view(stage, sorted(MOD_COLOUR))
@@ -1046,7 +1062,7 @@ def accuracy(stage):
     explain(fid)
     boxes(ob(stage, "fidelity"), "fidelity to exact", MOD_COLOUR, note=BOX_NOTE)
     print("#### Downstream accuracy\n")
-    explain("accuracy", "downstream", "jaccard", "homcom", "modularity")
+    explain("accuracy", "downstream", "jaccard", "nvi", "homcom", "modularity")
 
     def pane(k, m):
         res = ("the baseline pipeline's oracle resolution, so another resolution cannot rescue a worse "
@@ -1054,7 +1070,7 @@ def accuracy(stage):
         print(f"Baseline Leiden, seed 0, at {res}. {MEASURE_NOTE[m]}\n")
         _accuracy_pane(stage, k, m, MOD_COLOUR, downstream=True)
         table(cols(st(stage, k), ["module", "dataset", "size", "cells", "resolution", "fidelity", "n_clusters",
-                                   "accuracy_ari", "accuracy_share", "accuracy_jaccard", "homogeneity", "completeness",
+                                   "accuracy_ari", "accuracy_share", "accuracy_jaccard", "accuracy_nvi", "homogeneity", "completeness",
                                    "modularity"]))
     per_res(pane, measured=True)
     per_res(lambda k: _quality_pane(stage, k, MOD_COLOUR))
@@ -1089,12 +1105,12 @@ def _arms(k, m, d, size):
     """The deck's arms for one dataset, size, resolution and measure: accuracy samples (runs),
     stability, cost = peak GB x wall time per answer."""
     p = pipes[(pipes["res_key"] == k) & (pipes["dataset"] == d) & (pipes["subsample"] == size)]
-    o = ob("pipeline", "accuracy_share" if m == "ari" else "accuracy_jaccard", k)
+    o = ob("pipeline", ACC_METRIC[m], k)
     o = o[(o["dataset"] == d) & (o["subsample"] == size)]
     arms = {}
     for _, r in p.iterrows():
         acc = o.loc[o["group"] == r["pipeline"], "value"].to_numpy()
-        stab = r["stability" if m == "ari" else "stability_jaccard"]
+        stab = r["stability" + sfx(m)]
         cost = r["cost_s"] * r["mem_gb"] if np.isfinite(r.get("mem_gb", np.nan)) else np.nan
         if len(acc) and np.isfinite(cost):
             arms[r["pipeline"]] = dict(acc=acc, stab=stab, cost=cost)
@@ -1112,11 +1128,11 @@ def scatter_trio(k, m):
     p = pipes[pipes["res_key"] == k]
     if not len(p):
         return
-    acc_col, stab_col = ("accuracy_share", "stability") if m == "ari" else ("accuracy_jaccard", "stability_jaccard")
+    acc_col, stab_col = ACC_METRIC[m], "stability" + sfx(m)
     trio = [("cost_gbs", stab_col, "cost against stability"), ("cost_gbs", acc_col, "cost against accuracy"),
             (stab_col, acc_col, "accuracy against stability")]
     label = {"cost_gbs": "cost per answer (GB·s)", stab_col: f"stability ({MNAME[m]})",
-             acc_col: "accuracy (share of oracle)" if m == "ari" else "accuracy (Jaccard)"}
+             acc_col: ACC_LABEL[m]}
     print("\n**Two measures at a time**, each dataset at its largest size. Ringed: the front, pipelines no other "
           "pipeline dominates (Dominance, below).\n")
     fig, axes = plt.subplots(len(datasets), 3, figsize=(11.5, 3.1 * len(datasets)), constrained_layout=True,
@@ -1219,7 +1235,7 @@ def pipeline_accuracy(k, m, tab="pipeline"):
 def accuracy_ecdf(k, m, tab="pipeline"):
     """Accuracy over seeds as ECDFs, one per pipeline, at each dataset's largest size: further
     right is better, steeper is more stable. The x axis holds every resolution."""
-    metric = "accuracy_share" if m == "ari" else "accuracy_jaccard"
+    metric = ACC_METRIC[m]
     o = ob(tab, metric, k)
     if not len(o):
         print("_No pipeline results at this resolution._\n")
@@ -1244,7 +1260,7 @@ def accuracy_ecdf(k, m, tab="pipeline"):
         if lim:
             ax.set_xlim(*lim)
         ax.set_title(f"{d} · {sub['cells'].iloc[0] / 1000:g}k cells", loc="left")
-        ax.set_xlabel("accuracy (ARI, share of oracle)" if m == "ari" else "accuracy (Jaccard with the labels)")
+        ax.set_xlabel(ACC_LABEL[m])
     axes[0][0].set_ylabel("share of runs ≤ x")
     h, l_ = axes[0][0].get_legend_handles_labels()
     fig.legend(h, l_, loc="outside lower center", ncol=min(6, len(h)), frameon=False, fontsize=7)
@@ -1279,8 +1295,9 @@ def pipeline_table(k, tab="pipeline"):
         return
     table(cols(p.sort_values(["dataset", "cells", "pipeline"]),
                ["pipeline", "dataset", "size", "cells", "resolution", "runs", "n_clusters", "accuracy_ari", "accuracy_share",
-                "accuracy_jaccard", "homogeneity", "completeness", "modularity", "stability", "stability_min",
-                "stability_jaccard", "reproducibility", "reproducibility_jaccard", "cost_s", "cpu_s", "mem_gb"]))
+                "accuracy_jaccard", "accuracy_nvi", "homogeneity", "completeness", "modularity", "stability",
+                "stability_min", "stability_jaccard", "stability_nvi", "reproducibility", "reproducibility_jaccard",
+                "reproducibility_nvi", "cost_s", "cpu_s", "mem_gb"]))
 
 
 def pipeline_views(tab):
@@ -1325,12 +1342,13 @@ def pipeline_views(tab):
 ```{python}
 #| label: setup-4
 #| output: asis
-# The partition-agreement toggle, sticky at the top: ARI or Jaccard everywhere. Each
+# The partition-agreement toggle, sticky at the top: ARI, Jaccard or 1 - NVI everywhere. Each
 # resolution-dependent plot has its own resolution dropdown (choose()); this script shows the
 # pane of every group that matches its dropdown and the toggle.
 raw("""<div id="p2-res"><b>Partition agreement</b>
 <label style="margin-left:0.5rem"><input type="radio" name="p2-measure" value="ari" checked> ARI</label>
 <label style="margin-left:0.5rem"><input type="radio" name="p2-measure" value="jaccard"> Jaccard</label>
+<label style="margin-left:0.5rem"><input type="radio" name="p2-measure" value="nvi"> 1 − NVI</label>
 <span style="color:#777;margin-left:1rem">moves every result it affects, in every tab; each plot picks its own
 Leiden resolution</span></div>
 <script>
@@ -1443,7 +1461,7 @@ table(b, title="Datasets, sizes and accuracy bounds")
 |---|---|
 | **Stability** | How much the result changes when only a seed changes (same output folder), and **reproducibility**: the same seed run again in another folder. |
 | **Concordance** | How much two implementations disagree, against each one's own seed noise (grey). |
-| **Accuracy** | PCA and kNN: **fidelity** to the exact module, and downstream accuracy. Leiden: agreement with the reference labels (ARI as a share of the oracle bound, or Jaccard), homogeneity and completeness, per-cell-type recovery, and modularity on the exact graph. |
+| **Accuracy** | PCA and kNN: **fidelity** to the exact module, and downstream accuracy. Leiden: agreement with the reference labels (ARI as a share of the oracle bound, Jaccard, or 1 − NVI), homogeneity and completeness, per-cell-type recovery, and modularity on the exact graph. |
 | **Cost** | Wall time, CPU time and peak memory of the stage's own job, and memory over time; per answer in Full pipeline. |
 
 **Box plots.** Every figure shows every individual observation as a point (a run, a pair of runs,
@@ -1601,7 +1619,7 @@ are run, and each with Seurat's SNN graph in place of its own kNN graph.
 ```{python}
 #| label: full-pipeline-explain
 #| output: asis
-explain("accuracy", "jaccard", "celltype", "stability", "homcom", "modularity", "wall", "cpu", "memory")
+explain("accuracy", "jaccard", "nvi", "celltype", "stability", "homcom", "modularity", "wall", "cpu", "memory")
 ```
 
 :::::: {.panel-tabset}
@@ -1690,15 +1708,17 @@ if len(pipes):
 explain("cost", "tradeoff")
 if len(pipes):
     data = pipes.rename(columns={"subsample": "size"})[
-        ["res_key", "dataset", "size", "cells", "pipeline", "accuracy_share", "accuracy_jaccard", "stability",
-         "stability_jaccard", "reproducibility_mean", "reproducibility_jaccard_mean", "cost_s", "mem_gb"]]
+        ["res_key", "dataset", "size", "cells", "pipeline", "accuracy_share", "accuracy_jaccard", "accuracy_nvi",
+         "stability", "stability_jaccard", "stability_nvi", "reproducibility_mean", "reproducibility_jaccard_mean",
+         "reproducibility_nvi_mean", "cost_s", "mem_gb"]]
     data = json.loads(data.to_json(orient="records"))
     raw("""
 <div class="p2-sliders">
 <label class="p2-choice">Leiden resolution<select id="w-res">""" + "".join(
         f'<option value="{html.escape(k)}">{html.escape(lab)}</option>' for k, lab in zip(RES_KEYS, RES_LABELS)) + """</select></label>
-<p>Follows its resolution dropdown and the partition-agreement toggle: with Jaccard, accuracy is
-the Jaccard with the labels and stability the Jaccard between seeds. Best per row highlighted.</p>
+<p>Follows its resolution dropdown and the partition-agreement toggle: with Jaccard (or 1 − NVI),
+accuracy is the Jaccard (1 − NVI) with the labels and stability the same between seeds. Best per
+row highlighted.</p>
 <label>memory budget B <input type="range" id="w-mem" min="0" max="8" step="1" value="4"> <span></span></label><br>
 <label>w<sub>acc</sub> <input type="range" id="w-acc" min="0" max="3" step="0.25" value="1"> <span></span></label>
 <label>w<sub>stab</sub> <input type="range" id="w-stab" min="0" max="3" step="0.25" value="1"> <span></span></label>
@@ -1730,12 +1750,13 @@ reproducibility at least the chosen value.</p>
   }
   function update() {
     const key = $("w-res").value;
-    const jac = (window.p2measure ? window.p2measure() : "ari") === "jaccard";
-    const acc = r => jac ? r.accuracy_jaccard : r.accuracy_share;
-    const rep = r => { const v = jac ? r.reproducibility_jaccard_mean : r.reproducibility_mean;
+    const ms = window.p2measure ? window.p2measure() : "ari";
+    const sx = ms === "ari" ? "" : "_" + ms;
+    const acc = r => ms === "ari" ? r.accuracy_share : r["accuracy" + sx];
+    const rep = r => { const v = r["reproducibility" + sx + "_mean"];
                        return (v === null || v === undefined || !isFinite(v)) ? null : v; };
     // stability × mean reproducibility; reproducibility unknown (no replicates) counts as 1
-    const stab = r => (jac ? r.stability_jaccard : r.stability) * (rep(r) === null ? 1 : rep(r));
+    const stab = r => r["stability" + sx] * (rep(r) === null ? 1 : rep(r));
     const dag = r => rep(r) === null ? "†" : "";
     const B = budgets[+$("w-mem").value];
     const w = {acc: +$("w-acc").value, stab: +$("w-stab").value, cost: +$("w-cost").value};
@@ -1799,7 +1820,7 @@ Every metric in this report: what it measures, how it is computed, and where it 
 #| label: metrics
 #| output: asis
 groups_ = [("PCA", ["pca_fidelity", "pca_agreement"]), ("kNN", ["knn_recall", "knn_shared"]),
-           ("Clustering and the final clusters", ["ari", "jaccard", "n_clusters", "accuracy", "celltype", "homcom",
+           ("Clustering and the final clusters", ["ari", "jaccard", "nvi", "n_clusters", "accuracy", "celltype", "homcom",
                                                   "modularity", "oracle_res"]),
            ("Across stages", ["stability", "reproducibility", "worst", "downstream", "gap"]),
            ("Cost", ["wall", "cpu", "memory", "trace", "cost"]), ("Summary", ["dominance", "tradeoff"])]
@@ -1814,7 +1835,7 @@ print("""
 |---|---|---|---|---|
 | **PCA** | PCA agreement between seeds; downstream ARI or Jaccard | PCA agreement between implementations, gap | PCA fidelity; downstream accuracy, homogeneity, completeness, modularity | wall time, CPU time, peak memory, traces |
 | **kNN** | shared neighbours between seeds; downstream ARI or Jaccard | shared neighbours between implementations, gap | kNN recall; downstream accuracy, homogeneity, completeness, modularity | wall time, CPU time, peak memory, traces |
-| **Clustering** | ARI or Jaccard between seeds; number of clusters | ARI or Jaccard between implementations, gap | accuracy (ARI share or Jaccard), per cell type, homogeneity, completeness, modularity | wall time, CPU time, peak memory (one Leiden run), traces |
+| **Clustering** | ARI, Jaccard or 1 − NVI between seeds; number of clusters | ARI, Jaccard or 1 − NVI between implementations, gap | accuracy (ARI share, Jaccard or 1 − NVI), per cell type, homogeneity, completeness, modularity | wall time, CPU time, peak memory (one Leiden run), traces |
 | **Full pipeline** | ARI or Jaccard between seeds (all stages) | — | as Clustering | wall time, CPU time, peak memory per answer; effective cost |
 """)
 ```

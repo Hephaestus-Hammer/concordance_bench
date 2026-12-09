@@ -65,7 +65,7 @@ Outputs (phase2_<name>.tsv):
                             reproducibility, cost, log10 cost against the fastest
   pipelines_runs            the named pipelines' runs per res_key (accuracy distributions)
   celltypes                 per cell type (reference label): its best-match Jaccard with the
-                            clusters and its one-vs-rest ARI against that best cluster,
+                            clusters and its one-vs-rest ARI and 1 - NVI against that best cluster,
                             medians over seeds, per Clustering module and named
                             pipeline, dataset, size and res_key
   traces                    memory (RAM and GPU, GB) and cores busy over time of one representative job per
@@ -78,8 +78,10 @@ Outputs (phase2_<name>.tsv):
                             tab, metric, group (module, pipeline or "A vs B"), dataset,
                             subsample, cells, res_key ("*" where the resolution does not
                             matter), value, cold_start
-partitions are compared two ways: ARI, and the symmetric best-match Jaccard (each cluster's
-Jaccard index with its best match in the other partition, mean over clusters, both directions);
+partitions are compared three ways (EXTRA; columns _jaccard, _nvi): ARI, the symmetric best-match
+Jaccard (each cluster's Jaccard index with its best match in the other partition, mean over
+clusters, both directions), and 1 - NVI (I / H(joint), the normalised variation of information as
+an agreement, 1 for identical partitions);
 against the labels also homogeneity and completeness, with the number of clusters alongside, and
 modularity on the exact kNN graph at the run's own resolution (how well Leiden optimised); on the
 cluster-snn tab, on the graph the run clustered (Seurat's SNN), so that tab is not scored on another
@@ -121,6 +123,9 @@ CLUSTER_OWN_GRAPH = {"cluster-snn": {"cl-brisc": "nn-brisc"}}
 OWN_SNN = {"nn-seurat", "nn-brisc"}
 TABS = (*STAGES, "cluster-snn")  # the stage tabs, in report order
 ORACLE = "oracle"  # res_key of the oracle-resolution rows; the others are f"{resolution:g}"
+# Partition measures beside ARI (the report's toggle): each column of theirs is the ARI column's
+# name + "_" + the measure. Jaccard: best-match, clusters equally weighted; nvi: 1 - NVI.
+EXTRA = {"jaccard": cc.jaccard, "nvi": cc.nvi}
 PIPELINES = {  # keep in step with scripts/make_filters.py
     "baseline":        ("pc-baseline", "nn-baseline", "cl-baseline"),
     "scanpy-defaults": ("pc-scanpy", "nn-scanpy", "cl-scanpy"),
@@ -199,8 +204,8 @@ def clustering_table(df):
 # ---- accuracy and bounds ------------------------------------------------------------------
 
 def oracle_bounds(embedding, labels, folds=5, seed=0):
-    """(ARI of cross-validated logistic regression, of 15-NN, Jaccard of each) predicting labels
-    from an embedding."""
+    """{measure: (logistic regression, 15-NN)}, cross-validated, predicting labels from an
+    embedding: "ari" and every EXTRA measure."""
     from sklearn.linear_model import LogisticRegression
     from sklearn.model_selection import StratifiedKFold, cross_val_predict
     from sklearn.neighbors import KNeighborsClassifier
@@ -209,28 +214,30 @@ def oracle_bounds(embedding, labels, folds=5, seed=0):
 
     y = np.asarray(labels)
     k = int(min(folds, pd.Series(y).value_counts().min()))  # rare classes: fewer folds
+    measures = {"ari": cc.ari, **EXTRA}
     if k < 2:
-        return np.nan, np.nan, np.nan, np.nan
+        return {m: (np.nan, np.nan) for m in measures}
     cv = StratifiedKFold(n_splits=k, shuffle=True, random_state=seed)
-    out = []
+    out = {m: [] for m in measures}
     for clf in (make_pipeline(StandardScaler(), LogisticRegression(max_iter=2000)),
                 KNeighborsClassifier(n_neighbors=15)):
         pred = cross_val_predict(clf, embedding, y, cv=cv)
         yc, pc = cc.codes(pd.Series(y)), cc.codes(pd.Series(pred))
-        out.append((cc.ari(yc, pc), cc.jaccard(yc, pc)))
-    return out[0][0], out[1][0], out[0][1], out[1][1]
+        for m, f in measures.items():
+            out[m].append(f(yc, pc))
+    return {m: tuple(v) for m, v in out.items()}
 
 
 def accuracy(df, runs, celltypes=None, with_bounds=True):
-    """Adds ari_truth, jaccard_truth, homogeneity, completeness and clusters (their number) to
-    runs; returns (runs, bounds). `celltypes`, a list, gets one row per run and label: the
-    label's best-match Jaccard with the run's clusters and the one-vs-rest ARI against that
-    best cluster (how well that cell type is recovered).
+    """Adds ari_truth, jaccard_truth, nvi_truth (1 - NVI), homogeneity, completeness and clusters
+    (their number) to runs; returns (runs, bounds). `celltypes`, a list, gets one row per run and
+    label: the label's best-match Jaccard with the run's clusters and the one-vs-rest ARI and
+    1 - NVI against that best cluster (how well that cell type is recovered).
     with_bounds=False skips the oracle bounds (cross-validated classifiers: slow at 100k cells)."""
     from sklearn.metrics import homogeneity_completeness_v_measure
 
     runs = runs.copy()
-    for c in ("ari_truth", "jaccard_truth", "homogeneity", "completeness", "clusters"):
+    for c in ("ari_truth", "jaccard_truth", "nvi_truth", "homogeneity", "completeness", "clusters"):
         runs[c] = np.nan
     bounds = []
     truth_rows = df[df["output"] == "rawdata_clusters_truth"]
@@ -253,26 +260,28 @@ def accuracy(df, runs, celltypes=None, with_bounds=True):
             runs.at[i, "ari_truth"] = cc.ari(tc, codes)
             jt, jc = cc.jaccard_best_match(tc, codes)
             runs.at[i, "jaccard_truth"] = float((jt.mean() + jc.mean()) / 2)
+            runs.at[i, "nvi_truth"] = cc.nvi(tc, codes)
             h, c, _ = homogeneity_completeness_v_measure(tc, codes)
             runs.at[i, "homogeneity"], runs.at[i, "completeness"] = h, c
             runs.at[i, "clusters"] = codes.max() + 1
             bar.tick()
             if celltypes is not None:
-                _, ct_ari = cc.celltype_scores(tc, codes)
+                _, ct_ari, ct_nvi = cc.celltype_scores(tc, codes)
                 celltypes.extend({"row": i, "label": names[li], "label_cells": int(sizes[li]), "jaccard": float(jt[li]),
-                                  "ari": float(ct_ari[li])} for li in range(len(names)))
+                                  "ari": float(ct_ari[li]), "nvi": float(ct_nvi[li])} for li in range(len(names)))
         if not with_bounds or any(b["dataset"] == dataset and b["subsample"] == subsample for b in bounds):
             continue  # one bound per dataset and size, from the first folder
         e = emb_rows[[n[0].module == dataset and n[1].module == subsample and n[-1].module == BASELINE["pca"]
                       for n in emb_rows["nodes"]]]
         e = e if len(e) else emb_rows[[n[0].module == dataset and n[1].module == subsample for n in emb_rows["nodes"]]]
         LOG.say(f"  oracle bounds for {dataset} {subsample} (cross-validated classifiers on {len(truth):,} cells)")
-        lr, knn, lr_j, knn_j = (oracle_bounds(cc.read_embedding(e["path"].iloc[0]).reindex(order).to_numpy(),
-                                              truth.to_numpy()) if len(e) else (np.nan,) * 4)
+        ob_ = (oracle_bounds(cc.read_embedding(e["path"].iloc[0]).reindex(order).to_numpy(), truth.to_numpy())
+               if len(e) else {m: (np.nan, np.nan) for m in ("ari", *EXTRA)})
         best = lambda v: float(np.nanmax(v)) if np.isfinite(v).any() else np.nan  # noqa: E731
+        (lr, knn) = ob_["ari"]
         bounds.append({"dataset": dataset, "subsample": subsample, "cells": len(truth),
                        "labels": truth.nunique(), "chance": 0.0, "oracle_logreg": lr, "oracle_knn": knn,
-                       "oracle": best([lr, knn]), "oracle_jaccard": best([lr_j, knn_j])})
+                       "oracle": best([lr, knn]), **{f"oracle_{m}": best(list(ob_[m])) for m in EXTRA}})
     return runs, pd.DataFrame(bounds)
 
 
@@ -361,13 +370,13 @@ def pair_obs(runs, key, same_folder):
                 continue
             if not same_folder and (a["run"] == b["run"] or not same_seeds):
                 continue
-            out.append({**dict(zip(key, k)), "value": cc.ari(lab[a["path"]], lab[b["path"]]),
-                        "jaccard": cc.jaccard(lab[a["path"]], lab[b["path"]])})
-    return pd.DataFrame(out, columns=[*key, "value", "jaccard"])
+            x, y = lab[a["path"]], lab[b["path"]]
+            out.append({**dict(zip(key, k)), "value": cc.ari(x, y), **{m: f(x, y) for m, f in EXTRA.items()}})
+    return pd.DataFrame(out, columns=[*key, "value", *EXTRA])
 
 
 def summarise_pairs(obs, key, col="value"):
-    """PAIR_COLS of `col` (value = ARI, jaccard) per group."""
+    """PAIR_COLS of `col` (value = ARI, or an EXTRA measure) per group."""
     rows = [{**dict(zip(key, k)), **_summarise(g[col].to_numpy())} for k, g in obs.groupby(key, dropna=False)]
     return pd.DataFrame(rows, columns=[*key, *PAIR_COLS])
 
@@ -597,12 +606,13 @@ def cluster_concordance(runs, tab="cluster"):
     def sim(x, y):
         return cc.ari(*coded(x, y))
 
-    def sim_j(x, y):
-        return cc.jaccard(*coded(x, y))
+    def measured(f):
+        return lambda x, y: f(*coded(x, y))
 
     by = ("dataset", "subsample", "resolution")
     c = pd.concat([stage_concordance(tab, t, items, sim, by=by).assign(measure="ari"),
-                   stage_concordance(tab, t, items, sim_j, by=by).assign(measure="jaccard")],
+                   *(stage_concordance(tab, t, items, measured(f), by=by).assign(measure=m)
+                     for m, f in EXTRA.items())],
                   ignore_index=True)
     if not len(c):
         return c
@@ -863,15 +873,16 @@ RUN_METRICS = ["n_clusters", "homogeneity", "completeness", "modularity"]
 
 def _run_metrics(at):
     """Medians over runs of the label-free and label-based per-run metrics."""
-    return {"accuracy_jaccard": float(at["jaccard_truth"].median()) if len(at) else np.nan,
+    return {**{f"accuracy_{m}": float(at[f"{m}_truth"].median()) if len(at) else np.nan for m in EXTRA},
             "n_clusters": float(at["clusters"].median()) if len(at) else np.nan,
             **{m: float(at[m].median()) if len(at) and m in at else np.nan for m in RUN_METRICS[1:]}}
 
 
 def _run_obs(ob, at, *args):
-    """Per-run observations: Jaccard against the labels, number of clusters, homogeneity,
-    completeness, modularity."""
-    ob(*args[:1], "accuracy_jaccard", *args[1:], at["jaccard_truth"])
+    """Per-run observations: Jaccard and 1 - NVI against the labels, number of clusters,
+    homogeneity, completeness, modularity."""
+    for m in EXTRA:
+        ob(*args[:1], f"accuracy_{m}", *args[1:], at[f"{m}_truth"])
     ob(*args[:1], "n_clusters", *args[1:], at["clusters"])
     for m in RUN_METRICS[1:]:
         if m in at:
@@ -913,7 +924,7 @@ def stages_summary(runs, bounds, pca, pca_pairs, knn, knn_pairs, rt, cold, obs=N
                 sl = sl[sl[c].isin(["0", ""])]
         so, ro = pair_obs(sl, KEY, True), pair_obs(sl, KEY, False)
         sliced[stage] = (sl, summarise_pairs(so, KEY), summarise_pairs(ro, KEY), so, ro,
-                         summarise_pairs(so, KEY, "jaccard"), summarise_pairs(ro, KEY, "jaccard"))
+                         {m: (summarise_pairs(so, KEY, m), summarise_pairs(ro, KEY, m)) for m in EXTRA})
     grid = sorted(runs["resolution"].dropna().unique())
     rows = []
     for (d, s), g in runs.groupby(["dataset", "subsample"]):
@@ -921,7 +932,7 @@ def stages_summary(runs, bounds, pca, pca_pairs, knn, knn_pairs, rt, cold, obs=N
         base = g[g["pipeline"] == BASELINE_PIPELINE]
         res_base = oracle_resolution(base) if len(base) else np.nan
         for stage in TABS:
-            sl_all, stab, repro, so, ro, stab_j, repro_j = sliced[stage]
+            sl_all, stab, repro, so, ro, extra = sliced[stage]
             cells = b.at[(d, s), "cells"] if (d, s) in b.index else np.nan
             sl = sl_all[(sl_all["dataset"] == d) & (sl_all["subsample"] == s)]
             clustering = stage in CLUSTER_TABS
@@ -961,16 +972,19 @@ def stages_summary(runs, bounds, pca, pca_pairs, knn, knn_pairs, rt, cold, obs=N
                            "downstream_stability": _pick(stab, dataset=d, subsample=s, pipeline=pipeline, resolution=res),
                            "downstream_stability_min": _pick(stab, "min", dataset=d, subsample=s, pipeline=pipeline, resolution=res),
                            "downstream_reproducibility": _pick(repro, dataset=d, subsample=s, pipeline=pipeline, resolution=res),
-                           "downstream_stability_jaccard": _pick(stab_j, dataset=d, subsample=s, pipeline=pipeline, resolution=res),
-                           "downstream_reproducibility_jaccard": _pick(repro_j, dataset=d, subsample=s, pipeline=pipeline, resolution=res),
+                           **{f"downstream_{kind}_{m}": _pick(pairs_[i_], dataset=d, subsample=s, pipeline=pipeline,
+                                                               resolution=res)
+                              for m, pairs_ in extra.items()
+                              for i_, kind in enumerate(("stability", "reproducibility"))},
                            **_run_metrics(at), **own}
                     ds = so[(so["dataset"] == d) & (so["subsample"] == s) & (so["pipeline"] == pipeline) & (so["resolution"] == res)]
                     dr = ro[(ro["dataset"] == d) & (ro["subsample"] == s) & (ro["pipeline"] == pipeline) & (ro["resolution"] == res)]
                     ob(stage, "accuracy_share", module, d, s, cells, key, [_share(x, oracle) for x in at["ari_truth"]])
                     ob(stage, "downstream_stability", module, d, s, cells, key, ds["value"])
                     ob(stage, "downstream_reproducibility", module, d, s, cells, key, dr["value"])
-                    ob(stage, "downstream_stability_jaccard", module, d, s, cells, key, ds["jaccard"])
-                    ob(stage, "downstream_reproducibility_jaccard", module, d, s, cells, key, dr["jaccard"])
+                    for m in EXTRA:
+                        ob(stage, f"downstream_stability_{m}", module, d, s, cells, key, ds[m])
+                        ob(stage, f"downstream_reproducibility_{m}", module, d, s, cells, key, dr[m])
                     _run_obs(ob, at, stage, module, d, s, cells, key)
                     if celltypes is not None and len(celltypes) and clustering:
                         ct_rows.append((stage, module, d, s, cells, key, at.index))
@@ -990,12 +1004,12 @@ def stages_summary(runs, bounds, pca, pca_pairs, knn, knn_pairs, rt, cold, obs=N
     return pd.DataFrame(rows)
 
 
-def _pick_j(po, d, s, pipeline, res):
-    """Median Jaccard over the pairs of one pipeline, dataset, size and resolution."""
+def _pick_j(po, d, s, pipeline, res, col="jaccard"):
+    """Median of an EXTRA measure (col) over the pairs of one pipeline, dataset, size and resolution."""
     if po is None or not len(po):
         return np.nan
     v = po[(po["dataset"] == d) & (po["subsample"] == s) & (po["pipeline"] == pipeline) & (po["resolution"] == res)]
-    return float(v["jaccard"].median()) if len(v) else np.nan
+    return float(v[col].median()) if len(v) else np.nan
 
 
 def _mean_pairs(po, d, s, pipeline, res, col):
@@ -1008,7 +1022,7 @@ def _mean_pairs(po, d, s, pipeline, res, col):
 
 
 def celltype_table(runs, celltypes, ct_rows):
-    """Per cell type: its best-match Jaccard and one-vs-rest ARI, medians over the group's runs."""
+    """Per cell type: its best-match Jaccard and one-vs-rest ARI and 1 - NVI, medians over the group's runs."""
     if not celltypes or not ct_rows:
         return pd.DataFrame()
     ct = pd.DataFrame(celltypes).set_index("row")
@@ -1018,7 +1032,8 @@ def celltype_table(runs, celltypes, ct_rows):
         for (label, size), x in g.groupby(["label", "label_cells"]):
             out.append({"tab": tab, "group": group, "dataset": d, "subsample": s, "cells": cells, "res_key": key,
                         "label": label, "label_cells": size, "jaccard": float(x["jaccard"].median()),
-                        "ari": float(x["ari"].median()) if "ari" in x else np.nan, "runs": len(x)})
+                        "ari": float(x["ari"].median()) if "ari" in x else np.nan,
+                        "nvi": float(x["nvi"].median()) if "nvi" in x else np.nan, "runs": len(x)})
     return pd.DataFrame(out)
 
 
@@ -1106,9 +1121,10 @@ def pipelines_summary(named, bounds, stab, repro, ans, stab_obs=None, repro_obs=
                         v = po[(po["dataset"] == d) & (po["subsample"] == s) & (po["pipeline"] == pipeline)
                                & (po["resolution"] == res)]
                         obs.extend({**base, "metric": metric, "value": float(x), "cold_start": False} for x in v["value"])
-                        obs.extend({**base, "metric": f"{metric}_jaccard", "value": float(x), "cold_start": False}
-                                   for x in v["jaccard"])
-                for metric, col in (("accuracy_jaccard", "jaccard_truth"), ("n_clusters", "clusters"),
+                        for m in EXTRA:
+                            obs.extend({**base, "metric": f"{metric}_{m}", "value": float(x), "cold_start": False}
+                                       for x in v[m])
+                for metric, col in (*((f"accuracy_{m}", f"{m}_truth") for m in EXTRA), ("n_clusters", "clusters"),
                                     *((m, m) for m in RUN_METRICS[1:])):
                     if col in at:
                         obs.extend({**base, "metric": metric, "value": float(x), "cold_start": False}
@@ -1130,10 +1146,11 @@ def pipelines_summary(named, bounds, stab, repro, ans, stab_obs=None, repro_obs=
                          "stability": _pick(stab, dataset=d, subsample=s, pipeline=pipeline, resolution=res),
                          "stability_min": _pick(stab, "min", dataset=d, subsample=s, pipeline=pipeline, resolution=res),
                          "reproducibility": _pick(repro, dataset=d, subsample=s, pipeline=pipeline, resolution=res),
-                         "stability_jaccard": _pick_j(stab_obs, d, s, pipeline, res),
-                         "reproducibility_jaccard": _pick_j(repro_obs, d, s, pipeline, res),
+                         **{f"stability_{m}": _pick_j(stab_obs, d, s, pipeline, res, m) for m in EXTRA},
+                         **{f"reproducibility_{m}": _pick_j(repro_obs, d, s, pipeline, res, m) for m in EXTRA},
                          "reproducibility_mean": _mean_pairs(repro_obs, d, s, pipeline, res, "value"),
-                         "reproducibility_jaccard_mean": _mean_pairs(repro_obs, d, s, pipeline, res, "jaccard"),
+                         **{f"reproducibility_{m}_mean": _mean_pairs(repro_obs, d, s, pipeline, res, m)
+                            for m in EXTRA},
                          **_run_metrics(at),
                          "cost_s": warm_median(c) if len(c) else np.nan,
                          "cpu_s": warm_median(c, "cpu_s") if len(c) else np.nan,
@@ -1159,7 +1176,7 @@ def concordance_obs(conc, bounds):
         key = r["res_key"] if "res_key" in r and isinstance(r["res_key"], str) else "*"
         base = {"tab": r["stage"], "dataset": r["dataset"], "subsample": r["subsample"],
                 "cells": cells.get((r["dataset"], r["subsample"]), np.nan), "res_key": key, "cold_start": False}
-        sfx = "_jaccard" if r.get("measure") == "jaccard" else ""
+        sfx = f'_{r["measure"]}' if r.get("measure") in EXTRA else ""
         out += [{**base, "metric": f"between{sfx}", "group": f'{r["A"]} vs {r["B"]}', "value": v} for v in r["_between"]]
         out += [{**base, "metric": f"within{sfx}", "group": f'{r["A"]} vs {r["B"]}|{r[side]}', "value": v}
                 for side, col in (("A", "_within A"), ("B", "_within B")) for v in r[col]]
