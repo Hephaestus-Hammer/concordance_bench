@@ -9,7 +9,9 @@ docs/phase2-plan.md's; in short:
                     exact baselines, so every difference belongs to that stage. Clustering has
                     two tabs, one per input graph (CLUSTER_TABS), both built by the libraries'
                     own code: "cluster", scanpy's kNN graph with UMAP weights (nn-baseline,
-                    exact neighbours); "cluster-snn", Seurat's SNN graph (nn-seurat, seed 0)
+                    exact neighbours); "cluster-snn", Seurat's SNN graph (nn-seurat, seed 0),
+                    except brisc's Leiden, on brisc's own SNN graph (nn-brisc, seed 0;
+                    CLUSTER_OWN_GRAPH)
   stability         agreement between runs whose seeds differ, within one output folder
   reproducibility   agreement between runs with identical parameters in different folders
   PCA agreement     variance-weighted: the share of one run's top-50 variance the other's
@@ -112,6 +114,11 @@ BASELINE_PIPELINE = " > ".join(BASELINE.values())
 # code (keep in step with scripts/make_filters.py's slice-cluster and slice-cluster-snn).
 CLUSTER_TABS = {"cluster": BASELINE["knn"],  # scanpy's kNN graph, UMAP weights, exact neighbours
                 "cluster-snn": "nn-seurat"}  # Seurat's SNN graph (FindNeighbors, annoy, k 20), seed 0
+# Leiden implementations that cluster their own library's graph in a tab instead: brisc's Leiden on
+# brisc's SNN graph (nn-brisc, seed 0, same exact PCA), not Seurat's.
+CLUSTER_OWN_GRAPH = {"cluster-snn": {"cl-brisc": "nn-brisc"}}
+# kNN modules that already build an SNN graph: a pipeline on one is its own SNN graph twin.
+OWN_SNN = {"nn-seurat", "nn-brisc"}
 TABS = (*STAGES, "cluster-snn")  # the stage tabs, in report order
 ORACLE = "oracle"  # res_key of the oracle-resolution rows; the others are f"{resolution:g}"
 PIPELINES = {  # keep in step with scripts/make_filters.py
@@ -125,10 +132,11 @@ PIPELINES = {  # keep in step with scripts/make_filters.py
 }
 # The Full pipeline section's SNN graph tab: every named pipeline with its kNN stage swapped for
 # Seurat's SNN graph (nn-seurat), PCA and Leiden its own, matched seeds; the carry-over of the
-# Clustering tabs to whole pipelines. seurat-defaults is its own twin. Keep in step with
-# scripts/make_filters.py (filters/phase2/pipelines-snn/).
+# Clustering tabs to whole pipelines. A pipeline already on an SNN graph (OWN_SNN: seurat-defaults,
+# brisc-defaults) is its own twin. Keep in step with scripts/make_filters.py
+# (filters/phase2/pipelines-snn/).
 SNN_GRAPH = CLUSTER_TABS["cluster-snn"]
-PIPELINES_SNN = {name: (pca, SNN_GRAPH, cl) for name, (pca, _, cl) in PIPELINES.items()}
+PIPELINES_SNN = {name: (pca, knn if knn in OWN_SNN else SNN_GRAPH, cl) for name, (pca, knn, cl) in PIPELINES.items()}
 PIPELINE_TABS = {"pipeline": ("knn", PIPELINES), "pipeline-snn": ("snn", PIPELINES_SNN)}  # obs tab -> graph, pipelines
 
 
@@ -293,7 +301,8 @@ def add_modularity(df, runs):
 
 def add_modularity_own(df, runs):
     """modularity_own: modularity of the cluster-snn tab's clusterings on the graph they clustered
-    (Seurat's SNN, the run's own kNN node), at the run's own resolution; NaN for every other run.
+    (the run's own kNN node: Seurat's SNN, brisc's for cl-brisc), at the run's own resolution; NaN
+    for every other run.
     The tab is then not scored on the exact kNN graph's objective, which it never optimised."""
     runs = runs.copy()
     runs["modularity_own"] = np.nan
@@ -548,9 +557,16 @@ def knn_concordance(knn):
     return stage_concordance("knn", knn, items, sim) if len(knn) else pd.DataFrame()
 
 
+def cluster_graph(runs, tab="cluster"):
+    """Per run, the graph its Leiden module clusters in a Clustering tab: the tab's (CLUSTER_TABS),
+    or the module's own (CLUSTER_OWN_GRAPH)."""
+    return runs["cluster"].map(CLUSTER_OWN_GRAPH.get(tab, {})).fillna(CLUSTER_TABS[tab])
+
+
 def cluster_slice(runs, tab="cluster"):
-    """A Clustering slice: the exact PCA and the tab's graph (CLUSTER_TABS) at seed 0, every Leiden."""
-    sl = runs[(runs["pca"] == BASELINE["pca"]) & (runs["knn"] == CLUSTER_TABS[tab])]
+    """A Clustering slice: the exact PCA and the tab's graph (CLUSTER_TABS; CLUSTER_OWN_GRAPH for a
+    module that clusters its own) at seed 0, every Leiden."""
+    sl = runs[(runs["pca"] == BASELINE["pca"]) & (runs["knn"] == cluster_graph(runs, tab))]
     return sl[sl["pca_seed"].isin(["0", ""]) & sl["knn_seed"].isin(["0", ""])]
 
 

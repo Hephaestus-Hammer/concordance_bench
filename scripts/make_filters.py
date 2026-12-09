@@ -27,7 +27,8 @@ run where it is not; Leiden at every resolution). scripts/run_pipelines.sh runs 
 
 pipelines-snn/ holds the same for each pipeline's SNN graph twin (the report's Full pipeline
 "SNN graph" tab): its kNN stage swapped for Seurat's SNN graph (nn-seurat), PCA and Leiden its
-own. seurat-defaults is its own twin, so it has no file there.
+own. A pipeline already on an SNN graph (seurat-defaults, brisc-defaults) is its own twin, so it
+has no file there.
 """
 
 import argparse
@@ -54,11 +55,18 @@ SLICES = {
         "cluster": {"cl-baseline": ALL, "cl-scanpy": ALL, "cl-rapids": ALL, "cl-seurat": ALL, "cl-brisc": ALL},
     },
     # the same Leiden implementations on Seurat's own SNN graph (FindNeighbors, annoy, k 20), one
-    # fixed graph (seed 0): the report's "SNN graph" tab next to slice-cluster's "kNN graph" tab
+    # fixed graph (seed 0): the report's "SNN graph" tab next to slice-cluster's "kNN graph" tab.
+    # brisc's Leiden clusters brisc's own SNN graph there instead (slice-cluster-snn-brisc;
+    # analysis/phase2.py's CLUSTER_OWN_GRAPH)
     "slice-cluster-snn": {
         "pca": {"pc-baseline": ALL},
         "knn": {"nn-seurat": seed0},
-        "cluster": {"cl-baseline": ALL, "cl-scanpy": ALL, "cl-rapids": ALL, "cl-seurat": ALL, "cl-brisc": ALL},
+        "cluster": {"cl-baseline": ALL, "cl-scanpy": ALL, "cl-rapids": ALL, "cl-seurat": ALL},
+    },
+    "slice-cluster-snn-brisc": {
+        "pca": {"pc-baseline": ALL},
+        "knn": {"nn-brisc": seed0},
+        "cluster": {"cl-brisc": ALL},
     },
     "slice-knn": {
         "pca": {"pc-baseline": ALL},
@@ -87,8 +95,9 @@ PIPELINES = {
     "brisc-defaults":  {"pca": "pc-brisc",      "knn": "nn-brisc",     "cluster": "cl-brisc"},
 }
 # Their SNN graph twins (analysis/phase2.py's PIPELINES_SNN): the kNN stage swapped for nn-seurat.
-# A pipeline already on nn-seurat (seurat-defaults) is its own twin and is left out.
-PIPELINES_SNN = {name: {**p, "knn": "nn-seurat"} for name, p in PIPELINES.items() if p["knn"] != "nn-seurat"}
+# A pipeline already on an SNN graph (seurat-defaults, brisc-defaults) is its own twin and is left out.
+PIPELINES_SNN = {name: {**p, "knn": "nn-seurat"} for name, p in PIPELINES.items()
+                 if p["knn"] not in ("nn-seurat", "nn-brisc")}
 
 
 def combos(module):

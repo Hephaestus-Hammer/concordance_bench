@@ -397,3 +397,19 @@ def test_pipeline_snn_twins(snn):
     assert len(pr) == p["runs"].sum()
     # the pipelines as run never pick up a run on Seurat's graph (none of theirs uses it here)
     assert "nn-seurat" not in set(phase2.named_pipeline_runs(runs)["knn"])
+
+
+def test_brisc_clusters_its_own_snn_graph():
+    """SNN tabs: brisc's Leiden on brisc's own SNN graph (nn-brisc), never Seurat's; brisc-defaults
+    is its own SNN twin, like seurat-defaults."""
+    runs = pd.DataFrame({
+        "pca": "pc-baseline", "pca_seed": "", "knn_seed": "0",
+        "knn":     ["nn-seurat", "nn-seurat", "nn-brisc", "nn-brisc", "nn-baseline"],
+        "cluster": ["cl-baseline", "cl-brisc", "cl-brisc", "cl-baseline", "cl-brisc"]})
+    snn = phase2.cluster_slice(runs, "cluster-snn")
+    assert list(zip(snn["knn"], snn["cluster"])) == [("nn-seurat", "cl-baseline"), ("nn-brisc", "cl-brisc")]
+    knn = phase2.cluster_slice(runs, "cluster")  # the kNN tab: every Leiden on nn-baseline, brisc's too
+    assert list(zip(knn["knn"], knn["cluster"])) == [("nn-baseline", "cl-brisc")]
+    assert phase2.PIPELINES_SNN["brisc-defaults"] == phase2.PIPELINES["brisc-defaults"]
+    assert phase2.PIPELINES_SNN["seurat-defaults"] == phase2.PIPELINES["seurat-defaults"]
+    assert phase2.PIPELINES_SNN["scanpy-defaults"][1] == "nn-seurat"

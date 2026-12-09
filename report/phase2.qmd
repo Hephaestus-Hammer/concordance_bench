@@ -100,8 +100,11 @@ STAGE_NAME = {"pca": "PCA", "knn": "kNN", "cluster": "Leiden", "cluster-snn": "L
 # The Clustering tabs, one per input graph (analysis/phase2.py's CLUSTER_TABS): every Leiden
 # implementation on one fixed graph, built by the libraries' own code.
 CLUSTER_TABS = {"cluster": "nn-baseline", "cluster-snn": "nn-seurat"}
+# ... but brisc's Leiden on brisc's own SNN graph in the SNN tab (phase2.py's CLUSTER_OWN_GRAPH)
+CLUSTER_OWN_GRAPH = {"cluster-snn": {"cl-brisc": "nn-brisc"}}
 ON_GRAPH = {"cluster": "on exact PCA and scanpy's kNN graph (nn-baseline)",
-            "cluster-snn": "on exact PCA and Seurat's SNN graph (nn-seurat, seed 0)"}
+            "cluster-snn": "on exact PCA and Seurat's SNN graph (nn-seurat, seed 0; cl-brisc on brisc's own, "
+                           "nn-brisc)"}
 
 
 def is_cl(stage):
@@ -1007,10 +1010,10 @@ def _quality_pane(tab, k, colours, order=None):
     boxes(ob(tab, "homogeneity", k), "homogeneity (each cluster one cell type)", colours, order=order)
     boxes(ob(tab, "completeness", k), "completeness (each cell type one cluster)", colours, order=order)
     if tab == "cluster-snn":
-        print("**Modularity on Seurat's SNN graph**, the graph these runs clustered, at the run's resolution: how "
-              "well each implementation optimised its own input. Not the exact kNN graph, whose objective these "
-              "runs never saw.\n")
-        boxes(ob(tab, "modularity", k), "modularity (Seurat's SNN graph)", colours, order=order)
+        print("**Modularity on the graph each run clustered** (Seurat's SNN graph; brisc's own for cl-brisc), at "
+              "the run's resolution: how well each implementation optimised its own input. Not the exact kNN "
+              "graph, whose objective these runs never saw.\n")
+        boxes(ob(tab, "modularity", k), "modularity (the SNN graph clustered)", colours, order=order)
         return
     print("**Modularity on the exact kNN graph**, at the run's resolution: how good a partition of the true graph.\n")
     boxes(ob(tab, "modularity", k), "modularity (exact graph)", colours, order=order)
@@ -1029,7 +1032,8 @@ def accuracy(stage):
         print("\n**Per cell type**\n")
         celltype_view(stage, sorted(MOD_COLOUR))
         per_res(lambda k: _quality_pane(stage, k, MOD_COLOUR))
-        sl = runs[(runs["pca"] == "pc-baseline") & (runs["knn"] == CLUSTER_TABS[stage])
+        graph = runs["cluster"].map(CLUSTER_OWN_GRAPH.get(stage, {})).fillna(CLUSTER_TABS[stage])
+        sl = runs[(runs["pca"] == "pc-baseline") & (runs["knn"] == graph)
                   & runs["pca_seed"].astype(str).isin(["0", "nan"]) & runs["knn_seed"].astype(str).isin(["0", "nan"])]
         acc = (sl.groupby(["cluster", "dataset", "subsample", "resolution"])["ari_truth"].median()
                .unstack("resolution").reset_index().rename(columns={"cluster": "module", "subsample": "size"}))
@@ -1521,7 +1525,7 @@ The Leiden implementations on one fixed input graph each, built by the libraries
 :::::: {.panel-tabset}
 ### kNN graph
 
-Every Leiden implementation on **scanpy's kNN graph**: `nn-baseline`, scanpy's own `neighbors` with exact neighbours (sklearn brute force, k 15) and its UMAP weights, on the exact PCA. One graph, identical for every implementation, so every difference below is Leiden's.
+Every Leiden implementation on **scanpy's kNN graph**: `nn-baseline`, scanpy's own `neighbors` with exact neighbours (sklearn brute force, k 15) and its UMAP weights, on the exact PCA. One graph, identical for every implementation, so every difference below is Leiden's. That includes `cl-seurat` and `cl-brisc`: here they cluster this kNN graph, not their libraries' own SNN graphs.
 
 ::::: {.panel-tabset}
 #### Stability
@@ -1552,7 +1556,7 @@ cost("cluster")
 
 ### SNN graph
 
-Every Leiden implementation on **Seurat's SNN graph**: `nn-seurat`, Seurat's own `FindNeighbors` (annoy, k 20, shared-nearest-neighbour weights pruned at 1/15), seed 0, on the exact PCA. One graph, identical for every implementation. Modularity here is on this graph, the one these runs clustered.
+Every Leiden implementation on **Seurat's SNN graph**: `nn-seurat`, Seurat's own `FindNeighbors` (annoy, k 20, shared-nearest-neighbour weights pruned at 1/15), seed 0, on the exact PCA. One graph, identical for every implementation **but brisc's**: `cl-brisc` clusters brisc's own SNN graph (`nn-brisc`: IVF neighbours, k 15, Seurat's Jaccard without the diagonal, pruned at 3 shared neighbours), seed 0, on the same exact PCA. So brisc's differences from the others here are its graph's as well as its Leiden's. Modularity here is on the graph each run clustered.
 
 _Against the kNN graph tab, more than the weighting differs: k (20 against 15) and the neighbour search (annoy against exact) too. Within a tab every implementation sees identical input; across the tabs, read "scanpy's graph against Seurat's graph". Some implementations meet a graph they were not designed for (Seurat's Louvain normally runs on SNN; scanpy's and rapids' Leiden on UMAP kNN): that is what the two tabs show._
 
@@ -1614,8 +1618,9 @@ pipeline_views("pipeline")
 
 Every named pipeline with its kNN stage swapped for **Seurat's SNN graph**: `nn-seurat`, Seurat's
 own `FindNeighbors` (annoy, k 20, shared-nearest-neighbour weights pruned at 1/15) on the
-pipeline's own PCA, then the pipeline's own Leiden, matched seeds. seurat-defaults is its own twin,
-so it is the same in both tabs. Modularity is on the exact kNN graph, as in the other tab.
+pipeline's own PCA, then the pipeline's own Leiden, matched seeds. seurat-defaults and
+brisc-defaults already run on their libraries' SNN graphs, so each is its own twin and the same in
+both tabs. Modularity is on the exact kNN graph, as in the other tab.
 
 _As in the Clustering tabs, more than the weighting changes: k (20 against 15) and the neighbour
 search (annoy against each pipeline's own) too. Read the two tabs as "each pipeline's own graph
