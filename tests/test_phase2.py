@@ -430,3 +430,23 @@ def test_nvi_agreement():
     joint = entropy(pd.crosstab(a, b).to_numpy().ravel())
     assert cc.nvi(a, b) == pytest.approx(mutual_info_score(a, b) / joint)
     assert cc.nvi(np.zeros(5, int), np.zeros(5, int)) == 1.0
+
+
+def test_pca_metrics_pc_by_pc_and_classic():
+    """PC-by-PC |r| ignores signs; principal angles match scipy's; Procrustes and the angles ignore
+    rotations; orthogonality is 0 for orthonormal loadings."""
+    import pca_metrics as pm
+    from scipy.linalg import subspace_angles
+    rng = np.random.default_rng(5)
+    a = rng.normal(size=(300, 6))
+    flip = a * np.array([1, -1, 1, -1, 1, 1])
+    assert np.allclose(pm.pc_abs_r(a, flip), 1)
+    swapped = a[:, [1, 0, 2, 3, 4, 5]]
+    r = pm.pc_abs_r(a, swapped)
+    assert r[0] < 0.3 and r[1] < 0.3 and np.allclose(r[2:], 1)        # a swap shows PC by PC ...
+    rot, _ = np.linalg.qr(rng.normal(size=(6, 6)))
+    assert pm.procrustes(a, a @ rot) == pytest.approx(0, abs=1e-10)    # ... not in Procrustes
+    va, vb = np.linalg.qr(rng.normal(size=(50, 6)))[0], np.linalg.qr(rng.normal(size=(50, 6)))[0]
+    assert np.allclose(pm.principal_angles(va, vb), np.sort(np.degrees(subspace_angles(va, vb))))
+    assert np.allclose(pm.principal_angles(va, va @ rot), 0, atol=1e-6)
+    assert pm.orthogonality(va) == pytest.approx(0, abs=1e-12) and pm.orthogonality(2 * va) == pytest.approx(3)

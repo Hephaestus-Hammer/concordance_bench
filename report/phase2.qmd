@@ -72,6 +72,8 @@ def tsv(name):
 
 
 bounds, runs, stages, obs = tsv("bounds"), tsv("runs"), tsv("stages"), tsv("obs")
+# PCA component by component and the classic measures (analysis/pca_metrics.py)
+pca_pcs, pca_spec, pca_classic = tsv("pca_pcs"), tsv("pca_spectrum"), tsv("pca_classic")
 pipes, stage_conc = tsv("pipelines"), tsv("stage_concordance")
 # The Full pipeline graph tabs (analysis/phase2.py's PIPELINE_TABS): the pipelines as run ("knn")
 # and their SNN graph twins, kNN swapped for Seurat's SNN graph ("snn"). Results from before the
@@ -534,6 +536,44 @@ metric("jaccard", "Best-match Jaccard", "every Stability, Concordance and Accura
        [("a, b", "two partitions of the same cells (two runs, or a run and the reference labels)"),
         ("A, B", "a cluster (a set of cells) of a and of b"), ("|a|", "the number of clusters of a")],
        "0 to 1; 1 = identical; higher is better")
+metric("pc_r", "PC-by-PC correlation", "PCA › Stability, Concordance",
+       "For each principal component on its own: the absolute correlation between two runs' scores for "
+       "that component (the sign of a PC is arbitrary, so |r|). Where the subspace agreement asks whether "
+       "two runs span the same space, this asks whether they return the same components in the same "
+       "order. Inside a near-degenerate eigenspace (neighbouring eigenvalues almost equal) correct solvers "
+       "may return the components rotated or swapped: |r| drops there while the subspace agreement and "
+       "the principal angles do not.",
+       r"r_i(a,b) = \left|\mathrm{corr}\left(s^{a}_{\cdot i},\, s^{b}_{\cdot i}\right)\right|",
+       [(r"s^{a}_{\cdot i}", "the scores of every cell on component i in run a")],
+       "0 to 1; 1 = the same component")
+metric("eig_err", "Eigenvalue spectrum", "PCA › Accuracy, Classic measures",
+       "The variance each component explains, as a share of the exact solver's top-k variance (the scree "
+       "plot), and its relative error against the exact solver's eigenvalue for the same component. "
+       "Approximate solvers tend to underestimate the trailing eigenvalues.",
+       r"\frac{\lambda_i}{\sum_{j\le k}\lambda^{\mathrm{ex}}_j},\qquad \frac{\lambda_i}{\lambda^{\mathrm{ex}}_i} - 1",
+       [(r"\lambda_i", "the variance of the run's scores on component i"),
+        (r"\lambda^{\mathrm{ex}}_i", "the same for the exact solver (pc-baseline) in that folder"),
+        ("k", "the number of components (50)")],
+       "relative error: 0 = exact; negative = variance missed")
+metric("angles", "Principal angles", "PCA › Accuracy, Classic measures",
+       "The k angles between the run's and the exact solver's loading subspaces, smallest first: all 0 "
+       "for the same subspace, 90° for a direction one has and the other lacks entirely. Today's fidelity "
+       "weights them by variance; here they are shown one by one, and the largest is the worst direction.",
+       r"\cos\theta_i = \sigma_i\!\left(Q_a^{\top} Q_b\right)",
+       [("Q_a, Q_b", "orthonormal bases of the two runs' loadings (genes × k)"), (r"\sigma_i", "the i-th singular value")],
+       "0° to 90°; 0 = identical subspaces")
+metric("orthogonality", "Loading orthogonality", "PCA › Accuracy, Classic measures",
+       "How far a run's loadings are from orthonormal: the largest entry of V'V − I. PCA's components are "
+       "orthonormal by definition; approximate and single-precision solvers can drift from it.",
+       r"\max_{ij} \left| (V^{\top} V - I)_{ij} \right|", [("V", "the run's loadings, genes × k")],
+       "0 = orthonormal")
+metric("procrustes", "Procrustes residual", "PCA › Accuracy, Classic measures",
+       "How far two embeddings are apart once rotations, reflections and the order of the components no "
+       "longer count: the run's scores rotated as close as possible to the exact solver's, and the "
+       "relative distance left. The geometry the kNN graph sees.",
+       r"\min_{R^{\top} R = I} \frac{\lVert S R - S^{\mathrm{ex}} \rVert_F}{\lVert S^{\mathrm{ex}} \rVert_F}",
+       [(r"S, S^{\mathrm{ex}}", "the run's and the exact solver's scores, cells × k"), ("R", "a k × k rotation")],
+       "0 = the same embedding up to a rotation")
 metric("nvi", "1 − NVI (normalised variation of information)",
        "every Stability, Concordance and Accuracy view under the 1 − NVI toggle",
        "How much one partition tells about the other, in information terms: the mutual information "
@@ -943,6 +983,13 @@ def stability(stage):
     if len(ob(stage, "stage_reproducibility")):
         boxes(ob(stage, "stage_reproducibility"), f"reproducibility ({measure})", MOD_COLOUR)
     table(cols(t, ["module", "dataset", "size", "cells", "stage_stability", "stage_reproducibility"]))
+    if stage == "pca":
+        print("#### PC by PC\n")
+        explain("pc_r")
+        pc_stability_lines()
+        print("\n_Each component on its own: |r| between an implementation's own seeds. A dip where the "
+              "subspace agreement above stays high is components rotating inside a near-degenerate "
+              "eigenspace, not a worse PCA._\n")
     print("#### Downstream: the final clusters\n")
     explain("downstream", "jaccard", "nvi", "worst")
 
@@ -994,6 +1041,15 @@ def concordance(stage):
         per_res(pane, measured=True)
         return
     own = {"pca": "pca_agreement", "knn": "knn_shared"}[stage]
+    if stage == "pca" and len(pca_pcs):
+        print("#### PC by PC\n")
+        explain("pc_r")
+        refs = _pca_order(pca_pcs, "B")
+        choose(pc_heatmaps, refs, refs, "Compared with")
+        print("\n_Each cell: the median |r| between two implementations' scores on one component, over every "
+              "pair of their runs in one folder (each dataset at its largest size). The reference's own row: "
+              "its seeds against each other. Compared with pc-baseline, this is PC-by-PC fidelity._\n")
+        print("#### Whole subspace\n")
     explain("gap", own)
     if stage == "pca":
         for _, fig in pca_heat.figures(pca_heat.from_results(R)):
@@ -1035,6 +1091,119 @@ def _quality_pane(tab, k, colours, order=None):
     boxes(ob(tab, "modularity", k), "modularity (exact graph)", colours, order=order)
 
 
+def _pca_largest(t):
+    """Each dataset's rows at its largest size."""
+    if not len(t):
+        return t
+    t = t.assign(cells=[CELLS.get((d, s), np.nan) for d, s in zip(t["dataset"], t["subsample"])])
+    return t[t["cells"] == t.groupby("dataset")["cells"].transform("max")]
+
+
+def _pca_order(t, col="module"):
+    mods = set(t[col]) if len(t) else set()
+    return ["pc-baseline"] * ("pc-baseline" in mods) + sorted(mods - {"pc-baseline"})
+
+
+def pc_heatmaps(ref):
+    """PC by PC against one reference implementation: rows, the other implementations (and the
+    reference's own seeds); columns, PC 1..k; cells, the median |r| over their run pairs. One panel per
+    dataset at its largest size, one colour scale for all."""
+    t = _pca_largest(pca_pcs[pca_pcs["B"] == ref])
+    if not len(t):
+        print(f"_No PC-by-PC pairs with {ref}._\n")
+        return
+    lo = max(0.0, np.floor(t["median"].min() * 10) / 10)
+    fig, axes = plt.subplots(len(datasets), 1, figsize=(10.5, 0.9 + 0.32 * t["A"].nunique() * len(datasets)),
+                             constrained_layout=True, squeeze=False)
+    for ax, d in zip(axes[:, 0], datasets):
+        x = t[t["dataset"] == d]
+        if not len(x):
+            ax.axis("off")
+            continue
+        m = x.pivot_table(index="A", columns="pc", values="median")
+        m = m.reindex([a for a in dict.fromkeys([ref] + _pca_order(x, "A")) if a in m.index])
+        im = ax.imshow(m.to_numpy(), aspect="auto", cmap="Blues", vmin=lo, vmax=1, interpolation="nearest")
+        ax.set_yticks(range(len(m)), [f"{a} (own seeds)" if a == ref else a for a in m.index], fontsize=7)
+        ticks = [i for i, c in enumerate(m.columns) if c == 1 or c % 10 == 0]
+        ax.set_xticks(ticks, [str(m.columns[i]) for i in ticks], fontsize=7)
+        ax.set_xlabel("principal component")
+        ax.set_title(f"{d} · {x['cells'].iloc[0] / 1000:g}k cells · |r| with {ref}, PC by PC", loc="left", fontsize=8)
+        ax.grid(False)
+    fig.colorbar(im, ax=axes[:, 0].tolist(), shrink=0.7, label="median |r| (scores, per PC)")
+    show(fig)
+
+
+def pc_stability_lines():
+    """PC-by-PC stability: |r| between an implementation's own seeds against PC index; band, the 10th
+    to 90th percentile over seed pairs. Each dataset at its largest size."""
+    t = _pca_largest(pca_pcs[pca_pcs["A"] == pca_pcs["B"]])
+    if not len(t):
+        print("_No implementation with seeds here: no PC-by-PC stability._\n")
+        return
+    fig, axes = plt.subplots(1, len(datasets), figsize=(max(6.5, 4.2 * len(datasets)), 3.0), sharey=True,
+                             constrained_layout=True, squeeze=False)
+    for ax, d in zip(axes[0], datasets):
+        x = t[t["dataset"] == d]
+        for mod in _pca_order(x, "A"):
+            y = x[x["A"] == mod].sort_values("pc")
+            c = MOD_COLOUR.get(mod, "#444")
+            ax.plot(y["pc"], y["median"], color=c, lw=1.4, ls="--" if GPU(mod) else "-", label=mod)
+            ax.fill_between(y["pc"], y["q10"], y["q90"], color=c, alpha=0.15, lw=0)
+        ax.set_title(f"{d} · {x['cells'].iloc[0] / 1000:g}k cells" if len(x) else d, loc="left")
+        ax.set_xlabel("principal component")
+    axes[0][0].set_ylabel("|r| between own seeds")
+    h, l_ = axes[0][0].get_legend_handles_labels()
+    fig.legend(h, l_, loc="outside lower center", ncol=min(5, len(h)), frameon=False, fontsize=7)
+    show(fig)
+
+
+def pca_classic_view():
+    """Each implementation against the exact solver in its folder: scree, eigenvalue error and
+    principal angles PC by PC (medians over runs, each dataset at its largest size), then the
+    scalar measures."""
+    sp_ = _pca_largest(pca_spec)
+    if not len(sp_):
+        print("_No PCA spectra here (they need pc-baseline in the folder)._\n")
+        return
+    panels = [("share_of_exact", "variance, share of exact top-k", lambda v: v, True),
+              ("relative_error", "|eigenvalue error| (λ / λ exact − 1)", lambda v: np.abs(v) + 1e-16, True),
+              ("angle", "principal angle (°), ascending", lambda v: np.maximum(v, 1e-8), True)]
+    fig, axes = plt.subplots(len(panels), len(datasets), figsize=(max(6.5, 4.2 * len(datasets)), 2.6 * len(panels)),
+                             constrained_layout=True, squeeze=False, sharex=True)
+    for row, (col, label, tf, logy) in zip(axes, panels):
+        for ax, d in zip(row, datasets):
+            x = sp_[sp_["dataset"] == d]
+            med = x.groupby(["module", "pc"])[col].median().reset_index()
+            for mod in _pca_order(med):
+                if col != "share_of_exact" and mod == "pc-baseline":
+                    continue  # zero against itself
+                y = med[med["module"] == mod].sort_values("pc")
+                ax.plot(y["pc"], tf(y[col].to_numpy()), color="#222" if mod == "pc-baseline" else MOD_COLOUR.get(mod, "#444"),
+                        lw=1.6 if mod == "pc-baseline" else 1.2, ls="--" if GPU(mod) else "-", label=mod)
+            if logy:
+                ax.set_yscale("log")
+            if ax in axes[0]:
+                ax.set_title(f"{d} · {x['cells'].iloc[0] / 1000:g}k cells" if len(x) else d, loc="left")
+            if ax is row[0]:
+                ax.set_ylabel(label, fontsize=8)
+            if row is axes[-1]:
+                ax.set_xlabel("principal component")
+    h, l_ = axes[0][0].get_legend_handles_labels()
+    fig.legend(h, l_, loc="outside lower center", ncol=min(5, len(h)), frameon=False, fontsize=7)
+    show(fig)
+    print("\n_Medians over each implementation's runs (seeds × folders). Black: the exact solver (its own "
+          "scree only). Dashed: GPU. Log scales; an exact match sits at the bottom of the error and angle "
+          "panels._\n")
+    if len(pca_classic):
+        cl = pca_classic.assign(cells=[CELLS.get((d, s), np.nan) for d, s in zip(pca_classic["dataset"],
+                                                                                  pca_classic["subsample"])])
+        t = (cl.groupby(["module", "dataset", "subsample", "cells"])
+             [["angle_max", "angle_median", "orthogonality", "procrustes", "variance_ratio"]].median().reset_index()
+             .rename(columns={"subsample": "size"}).sort_values(["dataset", "cells", "module"]))
+        table(t, 4, title="Medians over runs, against the exact solver: largest and median principal angle (°), "
+                          "loading orthogonality, Procrustes residual, top-k variance ratio")
+
+
 def accuracy(stage):
     if is_cl(stage):
         explain("accuracy", "jaccard", "nvi", "n_clusters", "celltype", "homcom", "modularity", "oracle_res")
@@ -1061,6 +1230,10 @@ def accuracy(stage):
     fid = "pca_fidelity" if stage == "pca" else "knn_recall"
     explain(fid)
     boxes(ob(stage, "fidelity"), "fidelity to exact", MOD_COLOUR, note=BOX_NOTE)
+    if stage == "pca":
+        print("#### Classic PCA measures against the exact solver\n")
+        explain("eig_err", "angles", "orthogonality", "procrustes")
+        pca_classic_view()
     print("#### Downstream accuracy\n")
     explain("accuracy", "downstream", "jaccard", "nvi", "homcom", "modularity")
 

@@ -61,6 +61,13 @@ Outputs (phase2_<name>.tsv):
                             cost: the stage tabs' summary
   answers                   every answer: wall time per stage and in total, cold start; per
                             resolution (scope "single") and for the whole sweep (scope "sweep")
+  pca_pcs                   PCA, per pair of implementations (A, B; A == B: its own seeds) and PC:
+                            |r| between their scores, median and 10th / 90th percentiles over
+                            run pairs in one folder (analysis/pca_metrics.py)
+  pca_spectrum              per PCA run and PC, against the exact solver: variance, share of the
+                            exact top-k variance, relative eigenvalue error, principal angle
+  pca_classic               per PCA run, against the exact solver: largest and median principal
+                            angle, loading orthogonality, Procrustes residual, top-k variance ratio
   pipelines                 named pipeline x graph x dataset x size x res_key: accuracy, stability,
                             reproducibility, cost, log10 cost against the fastest
   pipelines_runs            the named pipelines' runs per res_key (accuracy distributions)
@@ -103,6 +110,7 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).parent))
 import concordance as cc  # noqa: E402
+import pca_metrics  # noqa: E402
 import progress  # noqa: E402
 import resources as rs  # noqa: E402
 from load import REPLICATE_KEYS, index_runs  # noqa: E402
@@ -1192,7 +1200,7 @@ def main():
     args = p.parse_args()
 
     global LOG
-    LOG = progress.Log("phase2", steps=12)
+    LOG = progress.Log("phase2", steps=13)
     LOG.say(f"analysing {len(args.from_out)} folder(s): {' '.join(str(f) for f in args.from_out)}")
     with LOG.step("indexing the output folders"):
         df = index_runs(args.from_out)
@@ -1218,6 +1226,8 @@ def main():
     with LOG.step("PCA slice: fidelity and agreement"):
         pca, pca_pairs = pca_stage(df)
         pca = add_cost(pca, rt, cold) if len(pca) else pca
+    with LOG.step("PCA slice: PC by PC, spectrum, principal angles, Procrustes"):
+        pca_pcs, pca_spectrum, pca_classic = pca_metrics.compute(pca, LOG)
     with LOG.step("kNN slice: recall and shared neighbours"):
         knn, knn_pairs = knn_stage(df)
         knn = add_cost(knn, rt, cold) if len(knn) else knn
@@ -1245,7 +1255,8 @@ def main():
     LOG.i += 1
     LOG.say(f"step {LOG.i}/{LOG.steps}: traces, time and memory breakdowns and the tables in {out}")
     drop = ["path", "pca_dir", "knn_dir", "cluster_dir", "loadings", "dir"]
-    tables = {"bounds": bounds, "runs": runs, "jobs": rt, "pca": pca, "pca_pairs": pca_pairs, "knn": knn,
+    tables = {"bounds": bounds, "runs": runs, "jobs": rt, "pca": pca, "pca_pairs": pca_pairs,
+              "pca_pcs": pca_pcs, "pca_spectrum": pca_spectrum, "pca_classic": pca_classic, "knn": knn,
               "knn_pairs": knn_pairs, "stability": stab, "reproducibility": repro, "stages": stages,
               "answers": ans, "pipelines": pipes, "pipelines_runs": pipe_runs,
               "stage_concordance": stage_conc, "obs": obs, "celltypes": cts, "traces": traces(rt, runs, bounds),
