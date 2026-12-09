@@ -78,7 +78,7 @@ data -> input (hao_input) -> pca -> knn -> cluster
 |---|---|---|---|---|
 | `data` | the published sc-brrr input on Hugging Face, pinned to a dataset revision | | | |
 | `input` | `hao_input`: `.h5ad` -> omni-scrna feature-selection format + truth labels | | | |
-| `pca` | arpack, 50 PCs, float64 | covariance_eigh, 50 PCs, float64, 1 BLAS thread | covariance eigh, 50 PCs, float64 | 50 PCs, genes scaled to unit variance, float32 (brisc's defaults) |
+| `pca` | arpack, 50 PCs, float64 | covariance_eigh, 50 PCs, float64, 1 BLAS thread | covariance eigh, 50 PCs, float64 | 50 PCs, genes mean-centred only (`scale=False`, brisc ≥ 0.3.0), float32 |
 | `knn` | 15 neighbours, pynndescent (approximate above 8,192 cells) | 15 neighbours, exact (sklearn brute force) | 15 neighbours, cuVS brute force (exact) | 15 neighbours, IVF (approximate), brisc's SNN graph |
 | `cluster` | Leiden (igraph, 2 iterations), resolution 1.0 | Leiden (leidenalg, until converged), resolution 1.0 | Leiden, resolution 1.0 | Leiden (brisc, serial), resolution 1.0 |
 

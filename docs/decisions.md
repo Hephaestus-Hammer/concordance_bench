@@ -227,3 +227,22 @@ which run.
   resolution 1 does not mean the same granularity on an SNN graph as on UMAP weights.
 - In the TSVs the subtab is `stage`/`tab` `cluster-snn` (stages, stage_concordance, obs,
   celltypes); `cluster` is the kNN graph, as before.
+
+
+## No scaling before PCA, anywhere (decided 09/12)
+
+Every PCA module mean-centres the genes and none scales them to unit variance. In the phase 2
+report, seurat-defaults and brisc-defaults (the two pipelines that scaled) beat every other
+pipeline by about 0.1 ARI at the oracle resolution, while no single stage of theirs did: their PCA
+with the baseline graph, or their graph with the baseline PCA, scored like the baseline. Scaling
+plus a shared-nearest-neighbour graph, and the reference labels' own Seurat workflow, are the likely
+cause. Scaling for everyone would have meant choosing how (clip at 10, as Seurat's ScaleData and the
+scanpy tutorial do, or not) and rerunning all of phase 2; not scaling keeps scanpy and rapids as they
+run and reruns only the Seurat and brisc chains.
+
+- pc-seurat: `scale: "false"` (the module's `ScaleData(do.scale = FALSE)`).
+- pc-brisc and phase 1's pc_brisc: `scale: "false"`, the Hephaestus-Hammer/brisc fork's new
+  `--scale` on brisc 0.3.0 (`pca(scale=False)`, added upstream in briscverse/brisc f7b9812). The
+  fork's default stays scaled and unclipped (`max_value=None`), as it was on brisc 0.2.
+- The pipelines keep their names (seurat-defaults, brisc-defaults); the report's pipeline table and
+  descriptions say that their PCA is centred only.

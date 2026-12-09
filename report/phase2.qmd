@@ -1383,20 +1383,23 @@ pipeline tab reads seven named end-to-end pipelines with matched seeds (seed i a
 | tuned-cpu | randomized (CPU) | pynndescent, 8 threads | leidenalg |
 | all-gpu | covariance-eigh (GPU) | brute force (GPU) | cuGraph |
 | hybrid | covariance-eigh (GPU) | brute force (GPU) | leidenalg |
-| seurat-defaults | ScaleData (unit variance) + IRLBA | annoy, k = 20, SNN graph | Louvain (Seurat) |
-| brisc-defaults | scaled (unit variance) block Krylov, float32 | IVF, 15 neighbours (self included), SNN graph | Leiden (brisc), small clusters merged |
+| seurat-defaults | ScaleData, centre only + IRLBA | annoy, k = 20, SNN graph | Louvain (Seurat) |
+| brisc-defaults | centred block Krylov, float32 | IVF, 15 neighbours (self included), SNN graph | Leiden (brisc), small clusters merged |
 
-**seurat-defaults** is Seurat run as a Seurat user would, with one exception: the neighbour search
-uses all 50 PCs (Seurat's own default is the first 10). It scales every gene to unit variance before
-PCA, searches 20 neighbours instead of 15, and clusters a shared-nearest-neighbour graph with Louvain.
+**seurat-defaults** is Seurat run as a Seurat user would, with two exceptions: the neighbour search
+uses all 50 PCs (Seurat's own default is the first 10), and `ScaleData` only centres the genes
+(Seurat's default also scales them to unit variance, clipped at 10). No pipeline here scales: every
+PCA sees the same mean-centred data, so a difference in accuracy is not a choice of scaling. It
+searches 20 neighbours instead of 15, and clusters a shared-nearest-neighbour graph with Louvain.
 So its PCA and graph differ from the others by design: compare it on accuracy, stability, cost and
 time, not on agreement with the exact baseline's embedding or graph. Its three stages also run in
 the stage tabs (pc-seurat, nn-seurat, cl-seurat), each between the exact baselines like every other
 implementation: there cl-seurat clusters the baseline's graph, not its own SNN graph, which isolates
 Louvain itself.
 
-**brisc-defaults** is brisc with its defaults, which are close to Seurat's: genes scaled to unit
-variance inside a block Krylov PCA (always in float32, the only type its PCA accepts), 15 neighbours
+**brisc-defaults** is brisc with its defaults, which are close to Seurat's, except the scaling: genes
+mean-centred only (brisc ≥ 0.3.0's `pca(scale=False)`; its default scales to unit variance, as no
+pipeline here does) inside a block Krylov PCA (always in float32, the only type its PCA accepts), 15 neighbours
 (the cell itself included, as every kNN here; brisc's own default is 20 besides the cell) from an
 inverted-file index (k-means, then the nearest clusters searched exhaustively), a Jaccard SNN
 graph, and its own serial Leiden, which merges clusters under 5 cells into a neighbour. PCA and kNN
