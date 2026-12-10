@@ -1217,7 +1217,8 @@ def accuracy(stage):
         print("\n**Per cell type**\n")
         celltype_view(stage, sorted(MOD_COLOUR))
         per_res(lambda k: _quality_pane(stage, k, MOD_COLOUR))
-        graph = runs["cluster"].map(CLUSTER_OWN_GRAPH.get(stage, {})).fillna(CLUSTER_TABS[stage])
+        own = runs["cluster"].map(CLUSTER_OWN_GRAPH.get(stage, {}))
+        graph = own.astype(object).where(own.notna(), CLUSTER_TABS[stage])
         sl = runs[(runs["pca"] == "pc-baseline") & (runs["knn"] == graph)
                   & runs["pca_seed"].astype(str).isin(["0", "nan"]) & runs["knn_seed"].astype(str).isin(["0", "nan"])]
         acc = (sl.groupby(["cluster", "dataset", "subsample", "resolution"])["ari_truth"].median()

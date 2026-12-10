@@ -577,7 +577,8 @@ def knn_concordance(knn):
 def cluster_graph(runs, tab="cluster"):
     """Per run, the graph its Leiden module clusters in a Clustering tab: the tab's (CLUSTER_TABS),
     or the module's own (CLUSTER_OWN_GRAPH)."""
-    return runs["cluster"].map(CLUSTER_OWN_GRAPH.get(tab, {})).fillna(CLUSTER_TABS[tab])
+    own = runs["cluster"].map(CLUSTER_OWN_GRAPH.get(tab, {}))
+    return own.astype(object).where(own.notna(), CLUSTER_TABS[tab])
 
 
 def cluster_slice(runs, tab="cluster"):
