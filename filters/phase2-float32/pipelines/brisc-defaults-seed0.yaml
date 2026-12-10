@@ -7,7 +7,7 @@ picks:
     '*': all
   pca:
     pc-brisc:
-    - 0c286bc8
+    - 21e9d0ed
   knn:
     nn-brisc:
     - c7d64cf8
