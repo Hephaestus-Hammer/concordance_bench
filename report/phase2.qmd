@@ -75,12 +75,9 @@ bounds, runs, stages, obs = tsv("bounds"), tsv("runs"), tsv("stages"), tsv("obs"
 # PCA component by component and the classic measures (analysis/pca_metrics.py)
 pca_pcs, pca_spec, pca_classic = tsv("pca_pcs"), tsv("pca_spectrum"), tsv("pca_classic")
 pipes, stage_conc = tsv("pipelines"), tsv("stage_concordance")
-# The Full pipeline graph tabs (analysis/phase2.py's PIPELINE_TABS): the pipelines as run ("knn")
-# and their SNN graph twins, kNN swapped for Seurat's SNN graph ("snn"). Results from before the
-# twins have no graph column: all of them are the pipelines as run.
-_graph = pipes["graph"] if "graph" in pipes.columns else pd.Series("knn", index=pipes.index, dtype=object)
-pipes, pipes_snn = pipes[_graph == "knn"], pipes[_graph == "snn"]
-PIPE_TABS = {"pipeline": pipes, "pipeline-snn": pipes_snn}
+if "graph" in pipes.columns:  # results from when the Full pipeline had an SNN graph tab: the pipelines as run
+    pipes = pipes[pipes["graph"] == "knn"]
+PIPE_TABS = {"pipeline": pipes}
 celltypes, traces, timing = tsv("celltypes"), tsv("traces"), tsv("time")
 memory = tsv("memory")
 if not len(stages) or "res_key" not in stages.columns or not len(obs):
@@ -102,15 +99,10 @@ for s_ in ("pca", "knn", "cluster"):
     for i, m in enumerate(sorted(stages.loc[stages["stage"] == s_, "module"].unique())):
         MOD_COLOUR[m] = fg.OMNICOL[i % len(fg.OMNICOL)]
 GREYS = ["#8c8b87", "#b0afab", "#6b6a66", "#c8c7c3", "#5e5d59", "#a3a29e", "#3d3c3a", "#d9d8d4"]
-STAGE_NAME = {"pca": "PCA", "knn": "kNN", "cluster": "Leiden", "cluster-snn": "Leiden"}
-# The Clustering tabs, one per input graph (analysis/phase2.py's CLUSTER_TABS): every Leiden
-# implementation on one fixed graph, built by the libraries' own code.
-CLUSTER_TABS = {"cluster": "nn-baseline", "cluster-snn": "nn-seurat"}
-# ... but brisc's Leiden on brisc's own SNN graph in the SNN tab (phase2.py's CLUSTER_OWN_GRAPH)
-CLUSTER_OWN_GRAPH = {"cluster-snn": {"cl-brisc": "nn-brisc"}}
-ON_GRAPH = {"cluster": "on exact PCA and scanpy's kNN graph (nn-baseline)",
-            "cluster-snn": "on exact PCA and Seurat's SNN graph (nn-seurat, seed 0; cl-brisc on brisc's own, "
-                           "nn-brisc)"}
+STAGE_NAME = {"pca": "PCA", "knn": "kNN", "cluster": "Leiden"}
+# The Clustering tab: every Leiden implementation on one fixed graph (analysis/phase2.py's CLUSTER_TABS).
+CLUSTER_TABS = {"cluster": "nn-baseline"}
+ON_GRAPH = {"cluster": "on exact PCA and scanpy's kNN graph (nn-baseline)"}
 
 
 def is_cl(stage):
@@ -1081,12 +1073,6 @@ def _quality_pane(tab, k, colours, order=None):
     print("**Homogeneity and completeness**: which way the clusters miss the labels.\n")
     boxes(ob(tab, "homogeneity", k), "homogeneity (each cluster one cell type)", colours, order=order)
     boxes(ob(tab, "completeness", k), "completeness (each cell type one cluster)", colours, order=order)
-    if tab == "cluster-snn":
-        print("**Modularity on the graph each run clustered** (Seurat's SNN graph; brisc's own for cl-brisc), at "
-              "the run's resolution: how well each implementation optimised its own input. Not the exact kNN "
-              "graph, whose objective these runs never saw.\n")
-        boxes(ob(tab, "modularity", k), "modularity (the SNN graph clustered)", colours, order=order)
-        return
     print("**Modularity on the exact kNN graph**, at the run's resolution: how good a partition of the true graph.\n")
     boxes(ob(tab, "modularity", k), "modularity (exact graph)", colours, order=order)
 
@@ -1217,8 +1203,7 @@ def accuracy(stage):
         print("\n**Per cell type**\n")
         celltype_view(stage, sorted(MOD_COLOUR))
         per_res(lambda k: _quality_pane(stage, k, MOD_COLOUR))
-        own = runs["cluster"].map(CLUSTER_OWN_GRAPH.get(stage, {}))
-        graph = own.astype(object).where(own.notna(), CLUSTER_TABS[stage])
+        graph = CLUSTER_TABS[stage]
         sl = runs[(runs["pca"] == "pc-baseline") & (runs["knn"] == graph)
                   & runs["pca_seed"].astype(str).isin(["0", "nan"]) & runs["knn_seed"].astype(str).isin(["0", "nan"])]
         acc = (sl.groupby(["cluster", "dataset", "subsample", "resolution"])["ari_truth"].median()
@@ -1266,7 +1251,7 @@ def cost(stage):
         boxes(ob(stage, "mem_gb"), "peak memory (GB)", MOD_COLOUR, logy=True)
         table(cols(st(stage), ["module", "dataset", "size", "cells", "cost_s", "cpu_s", "mem_gb"]), 2)
     print("**Memory and CPU over time**\n")
-    trace_plot("cluster" if is_cl(stage) else stage)  # one representative Leiden job per module, either graph
+    trace_plot("cluster" if is_cl(stage) else stage)  # one representative Leiden job per module
 
 
 def _pipe_intro(k):
@@ -1414,8 +1399,7 @@ def accuracy_ecdf(k, m, tab="pipeline"):
     if not len(o):
         print("_No pipeline results at this resolution._\n")
         return
-    # both graph tabs on one x range, so the two tabs compare by position
-    lim = fixed_lim(obs[obs["tab"].isin(list(PIPE_TABS)) & (obs["metric"] == metric)]["value"])
+    lim = fixed_lim(obs[(obs["tab"] == tab) & (obs["metric"] == metric)]["value"])
     fig, axes = plt.subplots(1, len(datasets), figsize=(max(6.5, 3.6 * len(datasets)), 3.0), sharey=True, sharex=True,
                              constrained_layout=True, squeeze=False)
     for ax, d in zip(axes[0], datasets):
@@ -1475,16 +1459,11 @@ def pipeline_table(k, tab="pipeline"):
 
 
 def pipeline_views(tab):
-    """One Full pipeline graph tab: accuracy, its ECDF, per cell type, stability, reproducibility,
-    homogeneity, completeness and modularity, and every number. The tab of the pipelines as run
-    also has the measures together and the cost per answer (cost is about the pipelines as run;
-    the SNN tab is there to show what the graph does to accuracy)."""
+    """The Full pipeline views: accuracy, its ECDF, per cell type, stability, reproducibility, the
+    measures together, homogeneity, completeness and modularity, cost per answer, every number."""
     as_run = tab == "pipeline"
     if not len(PIPE_TABS[tab]):
-        print("_No named pipelines in these results: run the pipelines slice (scripts/run_pipelines.sh)._\n"
-              if as_run else
-              "_No SNN graph twins in these results: run the pipelines-snn filters "
-              "(scripts/run_pipelines.sh runs them after the pipelines)._\n")
+        print("_No named pipelines in these results: run the pipelines slice (scripts/run_pipelines.sh)._\n")
         return
     print("\n**Accuracy**\n")
     per_res(lambda k, m: pipeline_accuracy(k, m, tab), measured=True)
@@ -1575,14 +1554,15 @@ pipeline tab reads seven named end-to-end pipelines with matched seeds (seed i a
 | tuned-cpu | randomized (CPU) | pynndescent, 8 threads | leidenalg |
 | all-gpu | covariance-eigh (GPU) | brute force (GPU) | cuGraph |
 | hybrid | covariance-eigh (GPU) | brute force (GPU) | leidenalg |
-| seurat-defaults | ScaleData, centre only + IRLBA | annoy, k = 20, SNN graph | Louvain (Seurat) |
+| seurat-defaults | ScaleData, centre only + IRLBA | annoy, k = 15, SNN graph | Louvain (Seurat) |
 | brisc-defaults | centred block Krylov, float32 | IVF, 15 neighbours (self included), SNN graph | Leiden (brisc), small clusters merged |
 
 **seurat-defaults** is Seurat run as a Seurat user would, with two exceptions: the neighbour search
 uses all 50 PCs (Seurat's own default is the first 10), and `ScaleData` only centres the genes
 (Seurat's default also scales them to unit variance, clipped at 10). No pipeline here scales: every
 PCA sees the same mean-centred data, so a difference in accuracy is not a choice of scaling. It
-searches 20 neighbours instead of 15, and clusters a shared-nearest-neighbour graph with Louvain.
+searches 15 neighbours (the cell itself included, as every kNN here; Seurat's own default is 20)
+and clusters a shared-nearest-neighbour graph with Louvain.
 So its PCA and graph differ from the others by design: compare it on accuracy, stability, cost and
 time, not on agreement with the exact baseline's embedding or graph. Its three stages also run in
 the stage tabs (pc-seurat, nn-seurat, cl-seurat), each between the exact baselines like every other
@@ -1715,33 +1695,28 @@ cost("knn")
 
 ## Clustering
 
-The Leiden implementations on one fixed input graph each, built by the libraries' own code: scanpy's kNN graph and Seurat's SNN graph.
-
-:::::: {.panel-tabset}
-### kNN graph
-
 Every Leiden implementation on **scanpy's kNN graph**: `nn-baseline`, scanpy's own `neighbors` with exact neighbours (sklearn brute force, k 15) and its UMAP weights, on the exact PCA. One graph, identical for every implementation, so every difference below is Leiden's. That includes `cl-seurat` and `cl-brisc`: here they cluster this kNN graph, not their libraries' own SNN graphs.
 
 ::::: {.panel-tabset}
-#### Stability
+### Stability
 ```{python}
 #| label: clustering-stability
 #| output: asis
 stability("cluster")
 ```
-#### Concordance
+### Concordance
 ```{python}
 #| label: clustering-concordance
 #| output: asis
 concordance("cluster")
 ```
-#### Accuracy
+### Accuracy
 ```{python}
 #| label: clustering-accuracy
 #| output: asis
 accuracy("cluster")
 ```
-#### Cost
+### Cost
 ```{python}
 #| label: clustering-cost
 #| output: asis
@@ -1749,84 +1724,18 @@ cost("cluster")
 ```
 :::::
 
-### SNN graph
-
-Every Leiden implementation on **Seurat's SNN graph**: `nn-seurat`, Seurat's own `FindNeighbors` (annoy, k 20, shared-nearest-neighbour weights pruned at 1/15), seed 0, on the exact PCA. One graph, identical for every implementation **but brisc's**: `cl-brisc` clusters brisc's own SNN graph (`nn-brisc`: IVF neighbours, k 15, Seurat's Jaccard without the diagonal, pruned at 3 shared neighbours), seed 0, on the same exact PCA. So brisc's differences from the others here are its graph's as well as its Leiden's. Modularity here is on the graph each run clustered.
-
-_Against the kNN graph tab, more than the weighting differs: k (20 against 15) and the neighbour search (annoy against exact) too. Within a tab every implementation sees identical input; across the tabs, read "scanpy's graph against Seurat's graph". Some implementations meet a graph they were not designed for (Seurat's Louvain normally runs on SNN; scanpy's and rapids' Leiden on UMAP kNN): that is what the two tabs show._
-
-::::: {.panel-tabset}
-#### Stability
-```{python}
-#| label: clustering-snn-stability
-#| output: asis
-stability("cluster-snn")
-```
-#### Concordance
-```{python}
-#| label: clustering-snn-concordance
-#| output: asis
-concordance("cluster-snn")
-```
-#### Accuracy
-```{python}
-#| label: clustering-snn-accuracy
-#| output: asis
-accuracy("cluster-snn")
-```
-#### Cost
-```{python}
-#| label: clustering-snn-cost
-#| output: asis
-cost("cluster-snn")
-```
-:::::
-::::::
-
 ## Full pipeline
 
 The seven named pipelines end to end, as in Ben's deck: accuracy over seeds against the chance
 and oracle bounds, stability, reproducibility, wall time and peak memory per answer; then one
-score and one threshold rule that combine them. Two tabs, like Clustering's: the pipelines as they
-are run, and each with Seurat's SNN graph in place of its own kNN graph.
-
-```{python}
-#| label: full-pipeline-explain
-#| output: asis
-explain("accuracy", "jaccard", "nvi", "celltype", "stability", "homcom", "modularity", "wall", "cpu", "memory")
-```
-
-:::::: {.panel-tabset}
-### kNN graph
-
-Every named pipeline **as it is run**, on its own kNN stage's graph: UMAP-weighted kNN graphs for
-baseline, scanpy-defaults, tuned-cpu, all-gpu and hybrid; their libraries' SNN graphs for
-seurat-defaults and brisc-defaults.
+score and one threshold rule that combine them.
 
 ```{python}
 #| label: full-pipeline
 #| output: asis
+explain("accuracy", "jaccard", "nvi", "celltype", "stability", "homcom", "modularity", "wall", "cpu", "memory")
 pipeline_views("pipeline")
 ```
-
-### SNN graph
-
-Every named pipeline with its kNN stage swapped for **Seurat's SNN graph**: `nn-seurat`, Seurat's
-own `FindNeighbors` (annoy, k 20, shared-nearest-neighbour weights pruned at 1/15) on the
-pipeline's own PCA, then the pipeline's own Leiden, matched seeds. seurat-defaults and
-brisc-defaults already run on their libraries' SNN graphs, so each is its own twin and the same in
-both tabs. Modularity is on the exact kNN graph, as in the other tab.
-
-_As in the Clustering tabs, more than the weighting changes: k (20 against 15) and the neighbour
-search (annoy against each pipeline's own) too. Read the two tabs as "each pipeline's own graph
-against Seurat's graph", the graph the reference labels were made with._
-
-```{python}
-#| label: full-pipeline-snn
-#| output: asis
-pipeline_views("pipeline-snn")
-```
-::::::
 
 ### Where the time goes
 

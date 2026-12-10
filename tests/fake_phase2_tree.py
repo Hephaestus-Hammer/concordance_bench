@@ -141,9 +141,7 @@ def exact_pca(X, k=10):
     return xc @ v, v
 
 
-def build(root, rep=0, n_a=600, n_b=400, small=300, dtype=None, snn=False):
-    # snn: also slice-cluster-snn (every Leiden on nn-seurat, seed 0) and two SNN pipeline twins
-    # (tuned-cpu and all-gpu with nn-seurat in place of their kNN, matched seeds)
+def build(root, rep=0, n_a=600, n_b=400, small=300, dtype=None):
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True)
     (root / "Snakefile").write_text("")
@@ -221,16 +219,4 @@ def build(root, rep=0, n_a=600, n_b=400, small=300, dtype=None, snn=False):
                 leiden(kt, a, "cl-baseline", s, 13 * s + 5000 * f32)
                 leiden(kg, False, "cl-rapids", s, 0)
                 leiden(kg, False, "cl-baseline", s, 0)
-            if snn:  # slice-cluster-snn: every Leiden on Seurat's graph (seed 0), a noisier graph
-                kn, a = knn(pb, eb, "nn-seurat", 0)
-                for s in SEEDS:
-                    leiden(kn, a, "cl-baseline", s, 50)
-                    leiden(kn, a, "cl-rapids", s, 50)
-                # pipelines-snn: tuned-cpu and all-gpu with Seurat's graph in place of their kNN
-                for s in SEEDS:
-                    pr, er, f32 = pca("pc-randomized", s)
-                    kt, a = knn(pr, er, "nn-seurat", s)
-                    leiden(kt, a, "cl-baseline", s, 17 * s + 5000 * f32)
-                    kg2, a = knn(pg, eg, "nn-seurat", s)
-                    leiden(kg2, a, "cl-rapids", s, 19 * s)
     return root

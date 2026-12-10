@@ -246,3 +246,21 @@ run and reruns only the Seurat and brisc chains.
   fork's default stays scaled and unclipped (`max_value=None`), as it was on brisc 0.2.
 - The pipelines keep their names (seurat-defaults, brisc-defaults); the report's pipeline table and
   descriptions say that their PCA is centred only.
+
+
+## SNN graph comparison removed; Seurat at 15 neighbours (decided 10/12)
+
+The kNN graph / SNN graph comparison (the Clustering tab's SNN graph subtab, 07/12, and the Full
+pipeline tab's SNN graph twins, 08/12) is removed: the analysis, the report, the filters
+(`slice-cluster-snn`, `slice-cluster-snn-brisc`, `pipelines-snn/`) and the run scripts. It was
+added to test whether Seurat's and brisc's lead in accuracy came from their shared-nearest-
+neighbour graphs (and from labels made with one). It did not: with scaling off (09/12) the lead
+went away, seurat-defaults 0.494 to 0.464 ARI and brisc-defaults 0.484 to 0.427, below the
+baseline's 0.477, while swapping Seurat's graph into the other pipelines had changed little. The
+difference was the PCA's scaling.
+
+nn-seurat now searches `k: 15` (the cell itself included, so 14 neighbours stored, as every other
+kNN module) instead of Seurat's default 20 (19 stored). At 20 its recall of the exact neighbours
+and its shared-neighbour agreement were inflated against modules storing 14, and every comparison
+on its graph also compared 19 against 14 neighbours. seurat-defaults stays on its SNN graph with
+Louvain; only the neighbour count is aligned.

@@ -6,12 +6,9 @@ as in report.py) and writes TSVs only; report/phase2.qmd reads them. Definitions
 docs/phase2-plan.md's; in short:
 
   stage tabs        PCA, kNN, Clustering, each read from its slice: the other stages at the
-                    exact baselines, so every difference belongs to that stage. Clustering has
-                    two tabs, one per input graph (CLUSTER_TABS), both built by the libraries'
-                    own code: "cluster", scanpy's kNN graph with UMAP weights (nn-baseline,
-                    exact neighbours); "cluster-snn", Seurat's SNN graph (nn-seurat, seed 0),
-                    except brisc's Leiden, on brisc's own SNN graph (nn-brisc, seed 0;
-                    CLUSTER_OWN_GRAPH)
+                    exact baselines, so every difference belongs to that stage. Clustering:
+                    every Leiden implementation on scanpy's kNN graph with UMAP weights
+                    (nn-baseline, exact neighbours; CLUSTER_TABS)
   stability         agreement between runs whose seeds differ, within one output folder
   reproducibility   agreement between runs with identical parameters in different folders
   PCA agreement     variance-weighted: the share of one run's top-50 variance the other's
@@ -38,11 +35,7 @@ docs/phase2-plan.md's; in short:
                     against each one's own seed floor (median agreement between its own runs);
                     gap = floor - between. No significance tests.
   named pipelines   baseline, scanpy-defaults, tuned-cpu, all-gpu, hybrid, seurat-defaults,
-                    brisc-defaults (PIPELINES), with matched seeds: seed i at every seeded stage.
-                    Two graph tabs, like Clustering's: "pipeline", each as it is run (graph
-                    "knn"); "pipeline-snn", each with its kNN stage swapped for Seurat's SNN
-                    graph (nn-seurat, PIPELINES_SNN; graph "snn"). Time and memory breakdowns
-                    are of the pipelines as run only
+                    brisc-defaults (PIPELINES), with matched seeds: seed i at every seeded stage
 
     python analysis/phase2.py --from_out out-phase2 [out-phase2-rep1 ...] --output_dir results/phase2
 
@@ -54,7 +47,7 @@ Outputs (phase2_<name>.tsv):
   pca_pairs, knn_pairs      seed pairs (stability) and replicate pairs (reproducibility)
   stage_concordance         every pair of modules of a stage, per dataset and size, on the
                             stage's own measure (Leiden: ARI, per resolution), against each
-                            one's own seed floor; "stage" is the tab (cluster, cluster-snn for Leiden)
+                            one's own seed floor; "stage" is the tab (cluster for Leiden)
   stability, reproducibility  final clusters: per pipeline and resolution (pairs, quartiles)
   stages                    stage x module x dataset x size x res_key: fidelity, stage
                             stability and reproducibility, downstream accuracy and stability,
@@ -68,7 +61,7 @@ Outputs (phase2_<name>.tsv):
                             exact top-k variance, relative eigenvalue error, principal angle
   pca_classic               per PCA run, against the exact solver: largest and median principal
                             angle, loading orthogonality, Procrustes residual, top-k variance ratio
-  pipelines                 named pipeline x graph x dataset x size x res_key: accuracy, stability,
+  pipelines                 named pipeline x dataset x size x res_key: accuracy, stability,
                             reproducibility, cost, log10 cost against the fastest
   pipelines_runs            the named pipelines' runs per res_key (accuracy distributions)
   celltypes                 per cell type (reference label): its best-match Jaccard with the
@@ -90,9 +83,7 @@ Jaccard (each cluster's Jaccard index with its best match in the other partition
 clusters, both directions), and 1 - NVI (I / H(joint), the normalised variation of information as
 an agreement, 1 for identical partitions);
 against the labels also homogeneity and completeness, with the number of clusters alongside, and
-modularity on the exact kNN graph at the run's own resolution (how well Leiden optimised); on the
-cluster-snn tab, on the graph the run clustered (Seurat's SNN), so that tab is not scored on another
-graph's objective.
+modularity on the exact kNN graph at the run's own resolution (how well Leiden optimised).
 memory: a job's peak RAM (denet's peak RSS of the process tree) plus its peak GPU memory, in GB;
 an answer's peak is the largest of its jobs' (the stages run one after another).
 """
@@ -120,16 +111,10 @@ LOG = progress.NULL  # main() swaps in a real Log; tests and importers stay quie
 STAGES = ("pca", "knn", "cluster")
 BASELINE = {"pca": "pc-baseline", "knn": "nn-baseline", "cluster": "cl-baseline"}
 BASELINE_PIPELINE = " > ".join(BASELINE.values())
-# The Clustering tabs: every Leiden implementation on one fixed graph, built by the libraries' own
-# code (keep in step with scripts/make_filters.py's slice-cluster and slice-cluster-snn).
-CLUSTER_TABS = {"cluster": BASELINE["knn"],  # scanpy's kNN graph, UMAP weights, exact neighbours
-                "cluster-snn": "nn-seurat"}  # Seurat's SNN graph (FindNeighbors, annoy, k 20), seed 0
-# Leiden implementations that cluster their own library's graph in a tab instead: brisc's Leiden on
-# brisc's SNN graph (nn-brisc, seed 0, same exact PCA), not Seurat's.
-CLUSTER_OWN_GRAPH = {"cluster-snn": {"cl-brisc": "nn-brisc"}}
-# kNN modules that already build an SNN graph: a pipeline on one is its own SNN graph twin.
-OWN_SNN = {"nn-seurat", "nn-brisc"}
-TABS = (*STAGES, "cluster-snn")  # the stage tabs, in report order
+# The Clustering tab: every Leiden implementation on one fixed graph, scanpy's kNN graph with UMAP
+# weights and exact neighbours (keep in step with scripts/make_filters.py's slice-cluster).
+CLUSTER_TABS = {"cluster": BASELINE["knn"]}
+TABS = STAGES  # the stage tabs, in report order
 ORACLE = "oracle"  # res_key of the oracle-resolution rows; the others are f"{resolution:g}"
 # Partition measures beside ARI (the report's toggle): each column of theirs is the ARI column's
 # name + "_" + the measure. Jaccard: best-match, clusters equally weighted; nvi: 1 - NVI.
@@ -143,14 +128,6 @@ PIPELINES = {  # keep in step with scripts/make_filters.py
     "seurat-defaults": ("pc-seurat", "nn-seurat", "cl-seurat"),
     "brisc-defaults":  ("pc-brisc", "nn-brisc", "cl-brisc"),
 }
-# The Full pipeline section's SNN graph tab: every named pipeline with its kNN stage swapped for
-# Seurat's SNN graph (nn-seurat), PCA and Leiden its own, matched seeds; the carry-over of the
-# Clustering tabs to whole pipelines. A pipeline already on an SNN graph (OWN_SNN: seurat-defaults,
-# brisc-defaults) is its own twin. Keep in step with scripts/make_filters.py
-# (filters/phase2/pipelines-snn/).
-SNN_GRAPH = CLUSTER_TABS["cluster-snn"]
-PIPELINES_SNN = {name: (pca, knn if knn in OWN_SNN else SNN_GRAPH, cl) for name, (pca, knn, cl) in PIPELINES.items()}
-PIPELINE_TABS = {"pipeline": ("knn", PIPELINES), "pipeline-snn": ("snn", PIPELINES_SNN)}  # obs tab -> graph, pipelines
 
 
 # ---- identity ------------------------------------------------------------------------
@@ -313,33 +290,6 @@ def add_modularity(df, runs):
             if lab.isna().any():
                 continue
             runs.at[i, "modularity"] = cc.modularity(graph, cc.codes(lab), runs.at[i, "resolution"])
-    return runs
-
-
-def add_modularity_own(df, runs):
-    """modularity_own: modularity of the cluster-snn tab's clusterings on the graph they clustered
-    (the run's own kNN node: Seurat's SNN, brisc's for cl-brisc), at the run's own resolution; NaN
-    for every other run.
-    The tab is then not scored on the exact kNN graph's objective, which it never optimised."""
-    runs = runs.copy()
-    runs["modularity_own"] = np.nan
-    sl = cluster_slice(runs, "cluster-snn")
-    if not len(sl):
-        return runs
-    nb = df[df["output"] == "neighbors_h5"]
-    graph_of = {_node_dir(p): p for p in nb["path"]}
-    bar = LOG.bar("clusterings on the SNN graph", len(sl))
-    for kdir, idx in sl.groupby("knn_dir").groups.items():
-        if kdir not in graph_of:
-            continue
-        graph, cells = cc.read_connectivities(graph_of[kdir])
-        graph = ((graph + graph.T) / 2).tocsr()
-        for i in idx:
-            bar.tick()
-            lab = cc.read_clusters(runs.at[i, "path"]).reindex(cells)
-            if lab.isna().any():
-                continue
-            runs.at[i, "modularity_own"] = cc.modularity(graph, cc.codes(lab), runs.at[i, "resolution"])
     return runs
 
 
@@ -574,17 +524,9 @@ def knn_concordance(knn):
     return stage_concordance("knn", knn, items, sim) if len(knn) else pd.DataFrame()
 
 
-def cluster_graph(runs, tab="cluster"):
-    """Per run, the graph its Leiden module clusters in a Clustering tab: the tab's (CLUSTER_TABS),
-    or the module's own (CLUSTER_OWN_GRAPH)."""
-    own = runs["cluster"].map(CLUSTER_OWN_GRAPH.get(tab, {}))
-    return own.astype(object).where(own.notna(), CLUSTER_TABS[tab])
-
-
 def cluster_slice(runs, tab="cluster"):
-    """A Clustering slice: the exact PCA and the tab's graph (CLUSTER_TABS; CLUSTER_OWN_GRAPH for a
-    module that clusters its own) at seed 0, every Leiden."""
-    sl = runs[(runs["pca"] == BASELINE["pca"]) & (runs["knn"] == cluster_graph(runs, tab))]
+    """The Clustering slice: the exact PCA and the tab's graph (CLUSTER_TABS) at seed 0, every Leiden."""
+    sl = runs[(runs["pca"] == BASELINE["pca"]) & (runs["knn"] == CLUSTER_TABS[tab])]
     return sl[sl["pca_seed"].isin(["0", ""]) & sl["knn_seed"].isin(["0", ""])]
 
 
@@ -919,14 +861,12 @@ def stages_summary(runs, bounds, pca, pca_pairs, knn, knn_pairs, rt, cold, obs=N
     # A stage tab lets only that stage's seed vary: the other stages at the baseline modules
     # and at seed 0, so downstream accuracy and stability measure that stage alone, for the
     # exact baseline row as for the variants.
-    # The Clustering tabs (CLUSTER_TABS) are one fixed graph each: cluster_slice.
+    # The Clustering tab (CLUSTER_TABS) is one fixed graph: cluster_slice.
     other_seeds = {"pca": ("knn_seed", "cluster_seed"), "knn": ("pca_seed", "cluster_seed")}
     sliced = {}
     for stage in TABS:
         if stage in CLUSTER_TABS:
             sl = cluster_slice(runs, stage)
-            if stage != "cluster":  # its modularity: on the graph it clustered (add_modularity_own)
-                sl = sl.assign(modularity=sl["modularity_own"]) if "modularity_own" in sl else sl
         else:
             sl = runs[runs["varies"].isin(["none", stage])]
             for c in other_seeds[stage]:
@@ -1082,8 +1022,7 @@ def traces(rt, runs, bounds):
 
 
 def named_pipeline_runs(runs, pipelines=PIPELINES):
-    """The named pipelines' runs with matched seeds (seed i at every seeded stage), tagged;
-    pipelines=PIPELINES_SNN for their SNN graph twins."""
+    """The named pipelines' runs with matched seeds (seed i at every seeded stage), tagged."""
     seeded = {m for col, scol in (("pca", "pca_seed"), ("knn", "knn_seed"), ("cluster", "cluster_seed"))
               for m, g in runs.groupby(col) if g[scol].nunique() > 1}
     out = []
@@ -1102,9 +1041,7 @@ def pipelines_summary(named, bounds, stab, repro, ans, stab_obs=None, repro_obs=
                       tab="pipeline"):
     """Named pipeline x dataset x size x res_key. The cost of an answer is always the whole sweep
     (PCA + kNN + Leiden at every resolution): a pipeline is run with a resolution sweep, so
-    that is its cost at whatever resolution its accuracy is read. tab: "pipeline" (as run) or
-    "pipeline-snn" (the SNN graph twins), the obs and cell-type tab, and the "graph" column."""
-    graph = PIPELINE_TABS[tab][0]
+    that is its cost at whatever resolution its accuracy is read. tab: the obs and cell-type tab."""
     b = bounds.set_index(["dataset", "subsample"]) if len(bounds) else pd.DataFrame()
     grid = sorted(named["resolution"].dropna().unique()) if len(named) else []
     rows, at_res = [], []
@@ -1146,7 +1083,7 @@ def pipelines_summary(named, bounds, stab, repro, ans, stab_obs=None, repro_obs=
                                for x, cs in zip(w[col], w["cold_start"]) if np.isfinite(x))
             rows.append({"dataset": d, "subsample": s,
                          "cells": b.at[(d, s), "cells"] if (d, s) in b.index else np.nan,
-                         "pipeline": name, "graph": graph, "modules": pipeline, "res_key": key,
+                         "pipeline": name, "modules": pipeline, "res_key": key,
                          "resolution": res,
                          "runs": len(at), "accuracy_ari": float(at["ari_truth"].median()),
                          "accuracy_q10": float(at["ari_truth"].quantile(0.1)),
@@ -1212,9 +1149,8 @@ def main():
     celltypes = []
     with LOG.step("accuracy against the labels (and the oracle bounds)"):
         runs, bounds = accuracy(df, runs, celltypes)
-    with LOG.step("modularity on the exact kNN graph (and on Seurat's SNN graph for its tab)"):
+    with LOG.step("modularity on the exact kNN graph"):
         runs = add_modularity(df, runs)
-        runs = add_modularity_own(df, runs)
     with LOG.step("stability: every pair of seeds"):
         stab_obs = pair_obs(runs, KEY, True)
     with LOG.step("reproducibility: same seeds across folders"):
@@ -1239,14 +1175,8 @@ def main():
         ans = answers(runs, rt, cold)
         obs, ct_rows = [], []
         stages = stages_summary(runs, bounds, pca, pca_pairs, knn, knn_pairs, rt, cold, obs, celltypes, ct_rows)
-        named = named_pipeline_runs(runs)  # as run: the time and memory breakdowns are of these
-        pipes, pipe_runs = [], []
-        for tab, (graph, pipelines) in PIPELINE_TABS.items():
-            p_, pr_ = pipelines_summary(named_pipeline_runs(runs, pipelines), bounds, stab, repro, ans,
-                                        stab_obs, repro_obs, obs, ct_rows, tab)
-            pipes.append(p_)
-            pipe_runs.append(pr_.assign(graph=graph) if len(pr_) else pr_)
-        pipes, pipe_runs = pd.concat(pipes, ignore_index=True), pd.concat(pipe_runs)
+        named = named_pipeline_runs(runs)
+        pipes, pipe_runs = pipelines_summary(named, bounds, stab, repro, ans, stab_obs, repro_obs, obs, ct_rows)
         cts = celltype_table(runs, celltypes, ct_rows)
         obs = pd.concat([pd.DataFrame(obs), concordance_obs(stage_conc, bounds)], ignore_index=True)
         stage_conc = stage_conc.drop(columns=[c for c in stage_conc.columns if c.startswith("_")])
