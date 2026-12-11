@@ -182,6 +182,29 @@ def test_leiden_concordance_per_resolution_and_at_the_baseline_oracle(t):
         assert row["gap A"].iloc[0] > 0
 
 
+def test_stage_heatmaps_for_pca_knn_and_leiden(t):
+    import stage_heat as sh
+    conc = pd.concat([phase2.pca_concordance(t["pca"]), phase2.knn_concordance(t["knn"]),
+                      phase2.cluster_concordance(t["runs"])], ignore_index=True)
+    conc = conc.drop(columns=[c for c in conc.columns if c.startswith("_")])
+    for stage, k, m in (("pca", None, None), ("knn", None, None), ("cluster", "oracle", "ari"),
+                        ("cluster", "1", "nvi")):
+        x = sh.select(conc, stage, k, m)
+        assert len(x) and set(x["A"]) | set(x["B"]) <= set(conc.loc[conc["stage"] == stage, ["A", "B"]].stack())
+        if stage == "cluster":  # one resolution and one measure only
+            assert set(x["res_key"]) == {k} and set(x["measure"]) == {m}
+        figs = list(sh.figures(x, stage, m, sh.lowest(sh.select(conc, stage, measure=m))))
+        assert {d for d, _ in figs} == set(x["dataset"])
+        for _, f in figs:
+            ax = f.axes[0]
+            n = len(set(x["A"]) | set(x["B"]))
+            assert ax.images[0].get_array().shape == (n, n)
+            sh.plt.close(f)
+    # 0.98 -> 0.9, 1 -> 0.9, 0.42 -> 0.4
+    lo = lambda v: sh.lowest(pd.DataFrame({"between median": v, "within A median": v, "within B median": v}))
+    assert (lo([0.98]), lo([1.0]), lo([0.42])) == (0.9, 0.9, 0.4)
+
+
 def test_observations_behind_every_median(t):
     p = phase2.pair_obs(t["runs"], phase2.KEY, True)
     s = phase2.summarise_pairs(p, phase2.KEY)

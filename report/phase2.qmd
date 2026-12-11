@@ -61,7 +61,7 @@ from matplotlib.patches import Patch
 sys.path.insert(0, str(Path("../analysis").resolve()))
 import figures as fg  # omnicol and the shared figure style
 import dominance as dm  # the deck's dominance relation
-import pca_heat  # the PCA concordance heatmaps (analysis/pca_heat.py)
+import stage_heat as sh  # the concordance heatmaps (analysis/stage_heat.py)
 
 R = Path(os.environ.get("PHASE2_RESULTS", "../results/phase2"))
 
@@ -998,37 +998,50 @@ def stability(stage):
     per_res(pane, measured=True)
 
 
-def _conc(stage, k, measure, m=None):
-    sx = sfx(m) if is_cl(stage) else ""
-    c = ob(stage, "between" + sx, k)
-    floors = ob(stage, ("stage_stability" if not is_cl(stage) else "downstream_stability" + sx),
-                ANY if not is_cl(stage) else k)
-    floors = floors.assign(group=floors["group"] + " (own seeds)")
-    o = pd.concat([c, floors])
-    pairs = sorted(c["group"].unique())
-    colours = {p: fg.OMNICOL[i % len(fg.OMNICOL)] for i, p in enumerate(pairs)}
-    boxes(o, measure, colours, order=pairs + sorted(floors["group"].unique()),
-          note=BOX_NOTE + " _Grey: each implementation's own seed floor._")
-    t = stage_conc[stage_conc["stage"] == stage]
-    if is_cl(stage):
-        t = t[(t["res_key"] == k) & (t["measure"] == m)]
-    t = t.rename(columns={"subsample": "size"}).assign(cells=lambda x: [CELLS.get((d, s)) for d, s in zip(x["dataset"], x["size"])])
+HEAT_NOTE = {
+    "pca": "PCA agreement",
+    "knn": "share of each cell's nearest neighbours that the two graphs have in common",
+    "cluster": "partition agreement at this resolution",
+}
+HEAT_WHAT = {"pca": "PCA implementations, not pipelines: every run reads the same input",
+             "knn": "kNN implementations, not pipelines: every run reads the exact PCA",
+             "cluster": "Leiden implementations, not pipelines: every run clusters the same graph"}
+
+
+def _heat(stage, t, m=None, lo=None, title=""):
+    """The implementation × implementation heatmaps of one stage (Leiden: one resolution and
+    measure), their caption and the table of medians behind them."""
+    if not len(t):
+        print("_No pairs of implementations here._\n")
+        return
+    for _, fig in sh.figures(t, stage, m, lo, title):
+        show(fig)
+    print(f"\n_Rows and columns are {HEAT_WHAT[stage]}, so nothing upstream differs. Cells: the median "
+          f"{HEAT_NOTE[stage]} between two implementations' runs (every pair of their seeds). Diagonal: each "
+          "implementation's own seed floor, the median between its own seeds (\"ran once\": no seed, so no "
+          "floor). Colour: linear, shared by every panel"
+          + (" and every resolution" if stage == "cluster" else "")
+          + ", from the smallest value rounded down to the first decimal up to 1. Black frame: the pair "
+          "agrees less than both implementations agree with themselves._\n")
+    t = t.rename(columns={"subsample": "size"})
     table(cols(t.sort_values(["dataset", "cells", "A", "B"]),
-               ["dataset", "size", "A", "B", "within A median", "within B median", "between median", "gap A", "gap B"]), 4)
+               ["dataset", "size", "A", "B", "within A median", "within B median", "between median", "gap A",
+                "gap B"]), 4)
 
 
 def concordance(stage):
-    if not len(ob(stage, "between", ORACLE if is_cl(stage) else ANY)):
+    if not len(stage_conc) or not len(sh.select(stage_conc, stage)):
         print("_No pairs of implementations here._\n")
         return
     if is_cl(stage):
         explain("gap", "ari", "jaccard", "nvi")
+        lo = {m: sh.lowest(sh.select(stage_conc, stage, measure=m)) for m in MEASURES}
 
         def pane(k, m):
             res = "the baseline Leiden's oracle resolution on this graph" if k == ORACLE else f"resolution {k}"
-            print(f"At {res}, {ON_GRAPH[stage]}. {MEASURE_NOTE[m]} Coloured: agreement between two "
-                  "implementations (every pair of their seeds).\n")
-            _conc(stage, k, MNAME[m], m)
+            print(f"At {res}, {ON_GRAPH[stage]}. {MEASURE_NOTE[m]}\n")
+            _heat(stage, sh.select(stage_conc, stage, k, m, CELLS), m, lo[m],
+                  " · oracle resolution" if k == ORACLE else f" · resolution {k}")
             _clusters_box(stage, k)
         per_res(pane, measured=True)
         return
@@ -1043,23 +1056,7 @@ def concordance(stage):
               "its seeds against each other. Compared with pc-baseline, this is PC-by-PC fidelity._\n")
         print("#### Whole subspace\n")
     explain("gap", own)
-    if stage == "pca":
-        for _, fig in pca_heat.figures(pca_heat.from_results(R)):
-            show(fig)
-        print("\n_Rows and columns are PCA implementations, not pipelines: every run reads the same input, so "
-              "nothing upstream differs. Cells: the median PCA agreement between two implementations' runs (every "
-              "pair of their seeds). Diagonal: each implementation's own seed floor, the median between its own "
-              "seeds (\"ran once\": no seed, so no floor). Colour: the agreement on a linear scale shared by every "
-              "panel, from the smallest value rounded down to the first decimal up to 1. Black frame: the pair "
-              "agrees less than both implementations agree with themselves._\n")
-        t = stage_conc[stage_conc["stage"] == stage].rename(columns={"subsample": "size"})
-        t = t.assign(cells=[CELLS.get((d, s)) for d, s in zip(t["dataset"], t["size"])])
-        table(cols(t.sort_values(["dataset", "cells", "A", "B"]),
-                   ["dataset", "size", "A", "B", "within A median", "within B median", "between median", "gap A",
-                    "gap B"]), 4)
-        return
-    print("Coloured: agreement between two implementations (every pair of their seeds, same upstream).\n")
-    _conc(stage, ANY, M[own]["name"].lower())
+    _heat(stage, sh.select(stage_conc, stage, cells=CELLS))
 
 
 def _accuracy_pane(tab, k, m, colours, order=None, downstream=False):
