@@ -844,6 +844,37 @@ def _share(ari, oracle):
     return (ari - 0.0) / oracle if np.isfinite(oracle) and oracle > 0 else np.nan
 
 
+def knn_recall_accuracy(runs, knn, bounds):
+    """Does a better kNN give better clusters? One row per kNN-slice run and Leiden resolution: the
+    run's recall of the exact neighbours (knn_stage's fidelity) beside the accuracy of the clusters
+    on its graph (baseline Leiden at seed 0, the exact PCA at seed 0, as in the kNN tab). res_key as
+    in the stage tabs: the baseline pipeline's oracle resolution, then each fixed resolution."""
+    cols = ["dataset", "subsample", "cells", "module", "run", "knn_seed", "res_key", "resolution", "recall",
+            "accuracy_ari", "accuracy_share", *(f"accuracy_{m}" for m in EXTRA)]
+    if not len(knn) or not len(runs):
+        return pd.DataFrame(columns=cols)
+    sl = runs[runs["varies"].isin(["none", "knn"])]
+    for c in ("pca_seed", "cluster_seed"):
+        sl = sl[sl[c].isin(["0", ""])]
+    recall = knn.groupby("dir")["fidelity"].first()
+    b = bounds.set_index(["dataset", "subsample"]) if len(bounds) else pd.DataFrame()
+    grid = sorted(runs["resolution"].dropna().unique())
+    rows = []
+    for (d, s), g in sl.groupby(["dataset", "subsample"]):
+        oracle = b.at[(d, s), "oracle"] if (d, s) in b.index else np.nan
+        cells = b.at[(d, s), "cells"] if (d, s) in b.index else np.nan
+        base = runs[(runs["dataset"] == d) & (runs["subsample"] == s) & (runs["pipeline"] == BASELINE_PIPELINE)]
+        res_base = oracle_resolution(base) if len(base) else np.nan
+        for key, res in [(ORACLE, res_base)] + [(res_key(x), x) for x in grid]:
+            for _, r in g[g["resolution"] == res].iterrows():
+                rows.append({"dataset": d, "subsample": s, "cells": cells, "module": r["knn"], "run": r["run"],
+                             "knn_seed": r["knn_seed"], "res_key": key, "resolution": res,
+                             "recall": float(recall.get(r["knn_dir"], np.nan)),
+                             "accuracy_ari": r["ari_truth"], "accuracy_share": _share(r["ari_truth"], oracle),
+                             **{f"accuracy_{m}": r[f"{m}_truth"] for m in EXTRA}})
+    return pd.DataFrame(rows, columns=cols)
+
+
 def stages_summary(runs, bounds, pca, pca_pairs, knn, knn_pairs, rt, cold, obs=None, celltypes=None,
                    ct_rows=None):
     """Stage x module x dataset x size x res_key: the stage tabs' numbers. `obs`, a list, gets
@@ -1175,6 +1206,7 @@ def main():
         ans = answers(runs, rt, cold)
         obs, ct_rows = [], []
         stages = stages_summary(runs, bounds, pca, pca_pairs, knn, knn_pairs, rt, cold, obs, celltypes, ct_rows)
+        knn_acc = knn_recall_accuracy(runs, knn, bounds)
         named = named_pipeline_runs(runs)
         pipes, pipe_runs = pipelines_summary(named, bounds, stab, repro, ans, stab_obs, repro_obs, obs, ct_rows)
         cts = celltype_table(runs, celltypes, ct_rows)
@@ -1190,7 +1222,7 @@ def main():
               "pca_pcs": pca_pcs, "pca_spectrum": pca_spectrum, "pca_classic": pca_classic, "knn": knn,
               "knn_pairs": knn_pairs, "stability": stab, "reproducibility": repro, "stages": stages,
               "answers": ans, "pipelines": pipes, "pipelines_runs": pipe_runs,
-              "stage_concordance": stage_conc, "obs": obs, "celltypes": cts, "traces": traces(rt, runs, bounds),
+              "stage_concordance": stage_conc, "knn_recall_accuracy": knn_acc, "obs": obs, "celltypes": cts, "traces": traces(rt, runs, bounds),
               "time": time_breakdown(named, rt, ph, cold, bounds),
               "memory": memory_breakdown(named, rt, ph, cold, bounds)}
     for name, t in tables.items():

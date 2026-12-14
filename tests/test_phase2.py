@@ -205,6 +205,20 @@ def test_stage_heatmaps_for_pca_knn_and_leiden(t):
     assert (lo([0.98]), lo([1.0]), lo([0.42])) == (0.9, 0.9, 0.4)
 
 
+def test_knn_recall_beside_downstream_accuracy(t):
+    k = phase2.knn_recall_accuracy(t["runs"], t["knn"], t["bounds"])
+    assert len(k) and k["recall"].notna().all()  # every clustering found its kNN run
+    assert set(k["module"]) == set(t["knn"]["module"])
+    assert (k.loc[k["module"] == phase2.BASELINE["knn"], "recall"] == 1).all()  # exact against itself
+    assert {"oracle"} < set(k["res_key"])
+    # one row per kNN run and resolution: the kNN slice's clusterings, exact PCA and Leiden at seed 0
+    one = k[k["res_key"] == "oracle"]
+    assert not one.duplicated(["dataset", "subsample", "module", "run", "knn_seed"]).any()
+    row = one.iloc[0]
+    b = t["bounds"].set_index(["dataset", "subsample"]).at[(row["dataset"], row["subsample"]), "oracle"]
+    assert abs(row["accuracy_share"] - row["accuracy_ari"] / b) < 1e-12
+
+
 def test_observations_behind_every_median(t):
     p = phase2.pair_obs(t["runs"], phase2.KEY, True)
     s = phase2.summarise_pairs(p, phase2.KEY)

@@ -75,6 +75,7 @@ bounds, runs, stages, obs = tsv("bounds"), tsv("runs"), tsv("stages"), tsv("obs"
 # PCA component by component and the classic measures (analysis/pca_metrics.py)
 pca_pcs, pca_spec, pca_classic = tsv("pca_pcs"), tsv("pca_spectrum"), tsv("pca_classic")
 pipes, stage_conc = tsv("pipelines"), tsv("stage_concordance")
+knn_acc = tsv("knn_recall_accuracy")  # per kNN run: recall beside the accuracy of the clusters on its graph
 if "graph" in pipes.columns:  # results from when the Full pipeline had an SNN graph tab: the pipelines as run
     pipes = pipes[pipes["graph"] == "knn"]
 PIPE_TABS = {"pipeline": pipes}
@@ -1230,6 +1231,67 @@ def accuracy(stage):
                                    "modularity"]))
     per_res(pane, measured=True)
     per_res(lambda k: _quality_pane(stage, k, MOD_COLOUR))
+    if stage == "knn":
+        print("#### Does a better kNN give better clusters?\n")
+        per_res(recall_vs_accuracy, measured=True)
+
+
+# kNN modules that hand Leiden their library's shared-nearest-neighbour graph, not a kNN graph
+SNN_GRAPH_MODULES = {"nn-seurat", "nn-brisc"}
+
+
+def recall_vs_accuracy(k, m):
+    """One point per kNN run: its recall of the exact neighbours against the accuracy of the
+    baseline Leiden's clusters on its graph, one panel per size; Spearman's rho over the runs
+    whose module hands over a kNN graph."""
+    if not len(knn_acc):
+        print("_No kNN runs with clusters here: rerun analysis/phase2.py._\n")
+        return
+    col = ACC_METRIC[m]
+    t = knn_acc[(knn_acc["res_key"].astype(str) == str(k)) & knn_acc["recall"].notna() & knn_acc[col].notna()]
+    if not len(t):
+        print("_No runs at this resolution._\n")
+        return
+    res = "the baseline pipeline's oracle resolution" if k == ORACLE else f"resolution {k}"
+    for d, x in t.groupby("dataset"):
+        sizes = list(x[["subsample", "cells"]].drop_duplicates().sort_values(["cells", "subsample"])
+                     .itertuples(index=False))
+        fig, axes = plt.subplots(1, len(sizes), figsize=(min(18, 3.4 * len(sizes) + 1.2), 3.6),
+                                 constrained_layout=True, squeeze=False)
+        mods = sorted(x["module"].unique())
+        marker = {mod: "osD^vPX<>"[i % 9] for i, mod in enumerate(mods)}
+        size = {mod: max(110 - 30 * i, 24) for i, mod in enumerate(mods)}  # identical runs (recall 1) stay visible
+        for ax, (sub, c) in zip(axes[0], sizes):
+            y = x[x["subsample"] == sub]
+            for mod, g in y.groupby("module"):
+                colour = MOD_COLOUR.get(mod, "#555")
+                snn = mod in SNN_GRAPH_MODULES
+                ax.scatter(g["recall"], g[col], s=size[mod], marker=marker[mod], linewidths=1.3, alpha=0.8,
+                           facecolors="none" if snn else colour, edgecolors=colour, label=mod)
+            knn_only = y[~y["module"].isin(SNN_GRAPH_MODULES)]
+            rho = (knn_only["recall"].corr(knn_only[col], method="spearman")
+                   if len(knn_only) > 2 and knn_only["recall"].nunique() > 2 else np.nan)
+            txt = f"ρ = {rho:.2f}, n = {len(knn_only)}" if np.isfinite(rho) else "ρ: too few distinct recalls"
+            cells_txt = f"{c / 1000:g}k cells" if np.isfinite(c) else sub
+            ax.set_title(f"{d} · {cells_txt} · {txt}", loc="left", fontsize=8)
+            ax.set_xlabel("recall of exact neighbours", fontsize=8)
+            if ax is axes[0][0]:
+                ax.set_ylabel(ACC_LABEL[m], fontsize=8)
+        hs, ls = [], []
+        for ax in axes[0]:
+            for h, l in zip(*ax.get_legend_handles_labels()):
+                if l not in ls:
+                    hs.append(h)
+                    ls.append(l)
+        fig.legend(hs, [f"{l} (SNN graph)" if l in SNN_GRAPH_MODULES else l for l in ls],
+                   loc="outside right center", fontsize=7, frameon=False)
+        show(fig)
+    print(f"\n_One point per kNN run (every seed, every folder), the exact PCA and the baseline Leiden at seed 0, "
+          f"at {res}. x: the share of each cell's exact nearest neighbours the run found; y: the accuracy of the "
+          "clusters on its graph. ρ: Spearman's rank correlation over the filled points, the modules that hand "
+          "Leiden a kNN graph. Hollow points (nn-seurat, nn-brisc) hand over their library's shared-nearest-"
+          "neighbour graph instead, so their accuracy also reflects the graph type, not only the neighbours "
+          "found; they are left out of ρ. The exact modules all sit at recall 1, on top of each other (each module has its own marker)._\n")
 
 
 def cost(stage):
