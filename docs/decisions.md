@@ -264,3 +264,26 @@ kNN module) instead of Seurat's default 20 (19 stored). At 20 its recall of the 
 and its shared-neighbour agreement were inflated against modules storing 14, and every comparison
 on its graph also compared 19 against 14 neighbours. seurat-defaults stays on its SNN graph with
 Louvain; only the neighbour count is aligned.
+
+## Scaling on, every pipeline, as a separate run (decided 14/12)
+
+With scaling off everywhere (09/12) the question left is what scaling does when every pipeline
+does it, not only Seurat's and brisc's. The seven pipelines are rerun with each gene scaled to
+unit variance before PCA, into their own folders (`out-phase2_scaled_float64_L4_8core_rep1..3`)
+and report (`results/phase2_scaled_float64_L4_8core`); the main benchmark stays centred only.
+
+- One estimand for all: (X - mean) / sd, not clipped. The scanpy and rapids forks gained
+  `pca.py --scale` (sc.pp.scale / rsc.pp.scale with `zero_center=False, max_value=None`, so a
+  sparse matrix stays sparse and every solver runs on the input it runs on unscaled; the PCA
+  centres). Seurat's ScaleData and brisc 0.3 clip at 10 by default, which needs the centred,
+  dense matrix, so Seurat runs with `scale_max: 1e9` and brisc's module never clips. These are
+  not exactly the scaled Seurat and brisc runs of 07-09/12, which clipped at 10 (Seurat) and used
+  20 neighbours (Seurat).
+- `scripts/slurm/scaling-on/`: `make_plan.py` writes `benchmark-phase2-scaled.yaml` from the main
+  plan (pipeline PCA modules get `scale: "true"`, the forks are repinned); `submit.sh` writes it
+  and its filters, then one Slurm job per library, chained (scanpy, seurat, brisc, rapids,
+  analysis), so only the rapids job holds the GPU. Chained, not side by side: they share the
+  output folders, where two snakemake runs lock each other out and each ob run rewrites the
+  Snakefile.
+- The oracle bound in that report comes from the scaled exact PCA, so its accuracy shares are
+  not on the same scale as the main report's; compare raw ARI, Jaccard or 1 − NVI across the two.
