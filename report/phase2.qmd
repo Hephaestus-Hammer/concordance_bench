@@ -66,15 +66,24 @@ import stage_heat as sh  # the concordance heatmaps (analysis/stage_heat.py)
 R = Path(os.environ.get("PHASE2_RESULTS", "../results/phase2"))
 
 
-def tsv(name):
-    p = R / f"phase2_{name}.tsv"
+def tsv(name, folder=None):
+    p = (folder or R) / f"phase2_{name}.tsv"
     return pd.read_csv(p, sep="\t", dtype={"res_key": str}) if p.exists() else pd.DataFrame()
 
 
 bounds, runs, stages, obs = tsv("bounds"), tsv("runs"), tsv("stages"), tsv("obs")
+# PHASE2_SHARED_AXES: other results folders, separated by ":". The fixed axes (box plots, the
+# trade-off and slope plots) then also hold those runs' values, so a plot reads on the same scale
+# in every report rendered with the same folders, e.g. the main and the scaling-on reports.
+SHARED = [Path(f) for f in os.environ.get("PHASE2_SHARED_AXES", "").split(":") if f]
+for _f in SHARED:
+    if not (_f / "phase2_obs.tsv").exists():
+        print(f"PHASE2_SHARED_AXES: no phase2_obs.tsv in {_f}", file=sys.stderr)
+axis_obs = pd.concat([obs] + [tsv("obs", f) for f in SHARED], ignore_index=True)
 # PCA component by component and the classic measures (analysis/pca_metrics.py)
 pca_pcs, pca_spec, pca_classic = tsv("pca_pcs"), tsv("pca_spectrum"), tsv("pca_classic")
 pipes, stage_conc = tsv("pipelines"), tsv("stage_concordance")
+axis_pipes = pd.concat([pipes] + [tsv("pipelines", f) for f in SHARED], ignore_index=True)
 knn_acc = tsv("knn_recall_accuracy")  # per kNN run: recall beside the accuracy of the clusters on its graph
 if "graph" in pipes.columns:  # results from when the Full pipeline had an SNN graph tab: the pipelines as run
     pipes = pipes[pipes["graph"] == "knn"]
@@ -171,7 +180,8 @@ def boxes(o, ylabel, colours, order=None, logy=False, note=None):
     missing from `colours` are drawn grey (seed floors). The y axis holds the metric's values at
     every resolution, so it stays put when the resolution changes."""
     o = o.dropna(subset=["value"])
-    lim = fixed_lim(obs[obs["tab"].isin(set(o["tab"])) & obs["metric"].isin(set(o["metric"]))]["value"], logy) \
+    lim = fixed_lim(axis_obs[axis_obs["tab"].isin(set(o["tab"])) & axis_obs["metric"].isin(set(o["metric"]))]["value"],
+                    logy) \
         if len(o) and {"tab", "metric"} <= set(o.columns) else None
     if not len(o):
         print("\n_Nothing to show here._\n")
@@ -1358,8 +1368,8 @@ def scatter_trio(k, m):
     for row, d in zip(axes, datasets):
         size, cells = _largest(d)
         sub = p[(p["dataset"] == d) & (p["subsample"] == size)].assign(cost_gbs=lambda x: x["cost_s"] * x["mem_gb"])
-        every = pipes[(pipes["dataset"] == d) & (pipes["subsample"] == size)].assign(
-            cost_gbs=lambda x: x["cost_s"] * x["mem_gb"])  # every resolution: fixed axes
+        every = axis_pipes[(axis_pipes["dataset"] == d) & (axis_pipes["subsample"] == size)].assign(
+            cost_gbs=lambda x: x["cost_s"] * x["mem_gb"])  # every resolution (and PHASE2_SHARED_AXES): fixed axes
         arms = _arms(k, m, d, size)
         fr = set(dm.front(list(arms), dm.relation(arms))) if arms else set()
         for ax, (x, y, title) in zip(row, trio):
@@ -1458,7 +1468,7 @@ def accuracy_ecdf(k, m, tab="pipeline"):
     if not len(o):
         print("_No pipeline results at this resolution._\n")
         return
-    lim = fixed_lim(obs[(obs["tab"] == tab) & (obs["metric"] == metric)]["value"])
+    lim = fixed_lim(axis_obs[(axis_obs["tab"] == tab) & (axis_obs["metric"] == metric)]["value"])
     fig, axes = plt.subplots(1, len(datasets), figsize=(max(6.5, 3.6 * len(datasets)), 3.0), sharey=True, sharex=True,
                              constrained_layout=True, squeeze=False)
     for ax, d in zip(axes[0], datasets):
