@@ -76,6 +76,8 @@ def from_out(folders, stage="pca"):
 def select(t, stage="pca", res_key=None, measure=None, cells=None):
     """The rows of a stage_concordance table for one stage (Leiden: one resolution and measure),
     with the cell counts (`cells`: (dataset, subsample) -> cells) as a column."""
+    # a table with no clustering pairs (only pipelines ran) has no resolution or measure columns
+    t = t.assign(**{c: np.nan for c in ("stage", "res_key", "measure") if c not in t})
     t = t[t["stage"] == stage]
     if stage == "cluster":
         if res_key is not None:
