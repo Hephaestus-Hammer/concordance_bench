@@ -50,7 +50,10 @@ SCALED = Path(os.environ.get("PRESENT_SCALED", REPO / "results/phase2_scaled_flo
 TRADE_RES = "0.5"  # the trade-off slide's Leiden resolution (the report's res_key: "oracle", "0.05" ... "2")
 
 PIPE_ORDER = ["baseline", "scanpy-defaults", "tuned-cpu", "all-gpu", "hybrid", "seurat-defaults", "brisc-defaults"]
-PIPE_COLOUR = {p: fg.OMNICOL[i] for i, p in enumerate(PIPE_ORDER)}
+PIPE_COLOUR = {p: fg.OMNICOL[i] for i, p in enumerate(PIPE_ORDER)}  # the report's colours
+# the pipelines this presentation compares: each tool's defaults end to end, and the exact baseline
+# (all-gpu is rapids-singlecell end to end: its PCA, kNN and cuGraph Leiden)
+SHOWN = ["baseline", "scanpy-defaults", "all-gpu", "seurat-defaults", "brisc-defaults"]
 
 
 def tsv(folder, name):
@@ -87,7 +90,7 @@ About 1 minute. Everything after the method slides answers one of these.
 
 - Three stages as separate modules
 - Stage slices: vary one stage and hold the other two at an exact baseline (covariance-eigh PCA, brute-force kNN, leidenalg run to convergence), so any difference belongs to that stage
-- Full pipelines: 7 end-to-end pipelines as users run them (baseline, scanpy defaults, tuned CPU, all-GPU, hybrid, Seurat, brisc), seeds matched across stages
+- Full pipelines: each tool’s defaults end to end (scanpy, rapids-singlecell, Seurat, brisc) and the exact baseline, seeds matched across stages
 - Run with omnibenchmark on rolandgarros
 
 ::: notes
@@ -126,12 +129,16 @@ About 1 minute. Each of these changed results; the first changed the headline.
 centred, cells = scmp.load(MAIN)
 scaled, cells_s = scmp.load(SCALED)
 t = scmp.compare(centred, scaled, {**cells_s, **cells}, ["1"], np.random.default_rng(0))
+t = t[t["pipeline"].isin(SHOWN)].copy()
+for _, g in t.groupby(["choice", "measure"]):  # corrections over the pipelines shown
+    t.loc[g.index, "p_holm"] = scmp.holm(g["p_exact"].to_numpy())
+    t.loc[g.index, "q_bh"] = scmp.bh(g["p_exact"].to_numpy())
 import tempfile  # noqa: E402
 # scaling_compare.figure saves its figure and closes it; keep it open for a moment to show it here
 _close, plt.close = plt.close, (lambda *a, **k: None)
 try:
     with tempfile.TemporaryDirectory() as tmp:
-        scmp.figure(t, "1", [p for p in PIPE_ORDER if p in set(t["pipeline"])], Path(tmp) / "scaling_compare_1.png")
+        scmp.figure(t, "1", [p for p in SHOWN if p in set(t["pipeline"])], Path(tmp) / "scaling_compare_1.png")
     fig = plt.gcf()
 finally:
     plt.close = _close
@@ -139,7 +146,7 @@ show(fig)
 ```
 
 ::: notes
-About 2.5 minutes. Scaled minus centred-only, for every pipeline and size, at resolution 1, five seeds per condition (replicate folders averaged). Filled: Benjamini-Hochberg q < 0.05 from an exact permutation test; bars: half the larger seed range. At 100k cells ARI rises by 0.045 to 0.067 for every pipeline, several times the seed range, while the seven centred pipelines span only 0.30 to 0.36. Raw ARI, Jaccard and 1 − NVI, not shares of the oracle: the bound differs between the two runs. Hao 2021 only.
+About 2.5 minutes. Scaled minus centred-only, for every pipeline and size, at resolution 1, five seeds per condition (replicate folders averaged). Filled: Benjamini-Hochberg q < 0.05 from an exact permutation test; bars: half the larger seed range. At 100k cells ARI rises by 0.045 to 0.067 for every pipeline shown, several times the seed range, while the five centred pipelines span only 0.30 to 0.36. Raw ARI, Jaccard and 1 − NVI, not shares of the oracle: the bound differs between the two runs. Hao 2021 only.
 :::
 
 ## Finding 4: clustering is where the tools part ways {.figure-and-bullets}
@@ -164,7 +171,7 @@ Cells: median ARI between two implementations' runs; diagonal: each one's own se
 
 - All-GPU against the baseline: 1× at 5k cells, 1.2× at 10k, 1.7× at 25k, 5.6× at 100k
 - At 5k cells about 33 s of each pipeline is start-up
-- Leiden is 42% of the baseline’s time at 100k; the hybrid (GPU PCA and kNN, CPU Leiden) spends 148 of its 203 s in Leiden
+- Leiden is 42% of the baseline’s time at 100k
 - Peak memory at 100k: Seurat 9.8 GB; all others under 4.2 GB; brisc under 1 GB
 
 ::: notes
@@ -175,9 +182,11 @@ About 1.5 minutes. Chart data, time per answer at 5k, 10k, 25k, 50k, 100k cells.
 
 ```{python}
 #| label: choosing-pipeline
-# The report's "Two measures at a time" (report/phase2.qmd, scatter_trio) for ARI at TRADE_RES:
-# each dataset at its largest size, the front (no other pipeline dominates under the deck's relation) ringed.
+# The report's "Two measures at a time" (report/phase2.qmd, scatter_trio) for ARI at TRADE_RES, for the
+# pipelines in SHOWN: each dataset at its largest size, the front among them (no other shown pipeline
+# dominates under the deck's relation) ringed.
 pipes, obs, bounds = tsv(MAIN, "pipelines"), tsv(MAIN, "obs"), tsv(MAIN, "bounds")
+pipes = pipes[pipes["pipeline"].isin(SHOWN)]
 
 
 def fixed_lim(values, log=False, pad=0.06):
@@ -251,7 +260,7 @@ show(fig)
 ```
 
 ::: notes
-Each pipeline at the resolution set in TRADE_RES (setup chunk), the dataset at its largest size. Ringed: the front, pipelines no other pipeline dominates on accuracy, stability and cost together (the report's Dominance section).
+The baseline and each tool's defaults (all-gpu is rapids-singlecell's), at the resolution set in TRADE_RES (choosing-pipeline chunk), the dataset at its largest size. Ringed: the front among these five, pipelines no other of them dominates on accuracy, stability and cost together (the report's Dominance relation). Axes span these five pipelines at every resolution.
 :::
 
 ## Takeaways
