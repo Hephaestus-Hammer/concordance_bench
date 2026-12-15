@@ -1,0 +1,37 @@
+/*-- scss:defaults --*/
+// One accent, dark slate text, quieter headings than reveal's default.
+$accent: #2b5c9e;
+$body-color: #1f2328;
+$text-muted: #6b7280;
+$link-color: $accent;
+$presentation-heading-color: #16213a;
+$presentation-heading-font-weight: 600;
+$presentation-h1-font-size: 2em;
+$presentation-h2-font-size: 1.35em;
+$presentation-font-size-root: 36px;
+$presentation-line-height: 1.35;
+$presentation-title-slide-text-align: left;
+
+/*-- scss:rules --*/
+// slide titles: a short accent rule underneath, as in many conference templates
+.reveal h2 {
+  padding-bottom: 0.25em;
+  margin-bottom: 0.6em;
+  border-bottom: 2px solid rgba($accent, 0.35);
+}
+
+.reveal ul li::marker { color: $accent; }
+.reveal ul li { margin-bottom: 0.35em; }
+
+// title slide: left aligned, a rule between title and the names
+#title-slide .title { font-size: 1.6em; line-height: 1.15; max-width: 85%; }
+#title-slide .subtitle { color: $text-muted; font-size: 0.9em; margin-top: 0.6em; }
+#title-slide .quarto-title-authors { margin-top: 1.4em; padding-top: 0.8em; border-top: 2px solid rgba($accent, 0.35); }
+
+.reveal .footer { color: $text-muted; font-size: 0.45em; }
+.reveal .slide-number { color: $text-muted; background: transparent; font-size: 0.5em; }
+.reveal .progress span { background: $accent; }
+
+// figures sit on the slide's background, not in a box
+.reveal .cell-output-display img { width: 100%; height: auto; max-height: 700px; object-fit: contain; }
+.reveal .figure-and-bullets .cell-output-display img { max-height: 340px; }

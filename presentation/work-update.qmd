@@ -1,18 +1,17 @@
 ---
 title: "How do invisible computations affect downstream interpretations in single cell analysis?"
-subtitle: "Benjamin Griffiths – October - December 2026"
+subtitle: "October – December 2026"
+author: "Benjamin Griffiths"
 format:
   revealjs:
+    theme: [default, theme.scss]
     width: 1600
     height: 900
-    slide-number: true
+    slide-number: c/t
+    footer: "concordance-bench · work update"
+    transition: fade
+    transition-speed: fast
     embed-resources: true
-    include-in-header:
-      text: |
-        <style>
-        .reveal .cell-output-display img { width: 100%; height: auto; max-height: 700px; object-fit: contain; }
-        .reveal .figure-and-bullets .cell-output-display img { max-height: 340px; }
-        </style>
 execute:
   echo: false
   warning: false
@@ -47,7 +46,7 @@ import stage_heat as sh  # noqa: E402
 
 MAIN = Path(os.environ.get("PRESENT_MAIN", REPO / "results/phase2_float64_L4_8core"))
 SCALED = Path(os.environ.get("PRESENT_SCALED", REPO / "results/phase2_scaled_float64_L4_8core"))
-TRADE_RES = "0.5"  # the trade-off slide's Leiden resolution (the report's res_key: "oracle", "0.05" ... "2")
+RES = "1"  # every comparison in this talk is at this fixed Leiden resolution (the report's res_key: "0.05" ... "2")
 
 PIPE_ORDER = ["baseline", "scanpy-defaults", "tuned-cpu", "all-gpu", "hybrid", "seurat-defaults", "brisc-defaults"]
 PIPE_COLOUR = {p: fg.OMNICOL[i] for i, p in enumerate(PIPE_ORDER)}  # the report's colours
@@ -128,7 +127,7 @@ About 1 minute. Each of these changed results; the first changed the headline.
 #| label: scaling-compare
 centred, cells = scmp.load(MAIN)
 scaled, cells_s = scmp.load(SCALED)
-t = scmp.compare(centred, scaled, {**cells_s, **cells}, ["1"], np.random.default_rng(0))
+t = scmp.compare(centred, scaled, {**cells_s, **cells}, [RES], np.random.default_rng(0))
 t = t[t["pipeline"].isin(SHOWN)].copy()
 for _, g in t.groupby(["choice", "measure"]):  # corrections over the pipelines shown
     t.loc[g.index, "p_holm"] = scmp.holm(g["p_exact"].to_numpy())
@@ -138,7 +137,7 @@ import tempfile  # noqa: E402
 _close, plt.close = plt.close, (lambda *a, **k: None)
 try:
     with tempfile.TemporaryDirectory() as tmp:
-        scmp.figure(t, "1", [p for p in SHOWN if p in set(t["pipeline"])], Path(tmp) / "scaling_compare_1.png")
+        scmp.figure(t, RES, [p for p in SHOWN if p in set(t["pipeline"])], Path(tmp) / f"scaling_compare_{RES}.png")
     fig = plt.gcf()
 finally:
     plt.close = _close
@@ -154,7 +153,7 @@ About 2.5 minutes. Scaled minus centred-only, for every pipeline and size, at re
 ```{python}
 #| label: clustering-concordance
 lo = sh.lowest(sh.from_results(MAIN, "cluster", measure="ari"))  # the report's scale: every resolution
-for _, fig in sh.figures(sh.from_results(MAIN, "cluster", "1", "ari"), "cluster", "ari", lo, " · resolution 1"):
+for _, fig in sh.figures(sh.from_results(MAIN, "cluster", RES, "ari"), "cluster", "ari", lo, f" · resolution {RES}"):
     show(fig)
 ```
 
@@ -182,7 +181,7 @@ About 1.5 minutes. Chart data, time per answer at 5k, 10k, 25k, 50k, 100k cells.
 
 ```{python}
 #| label: choosing-pipeline
-# The report's "Two measures at a time" (report/phase2.qmd, scatter_trio) for ARI at TRADE_RES, for the
+# The report's "Two measures at a time" (report/phase2.qmd, scatter_trio) for ARI at RES, for the
 # pipelines in SHOWN: each dataset at its largest size, the front among them (no other shown pipeline
 # dominates under the deck's relation) ringed.
 pipes, obs, bounds = tsv(MAIN, "pipelines"), tsv(MAIN, "obs"), tsv(MAIN, "bounds")
@@ -225,7 +224,7 @@ trio = [("cost_gbs", "stability", "cost against stability"), ("cost_gbs", "accur
         ("stability", "accuracy_share", "accuracy against stability")]
 label = {"cost_gbs": "cost per answer (GB·s)", "stability": "stability (ARI)",
          "accuracy_share": "accuracy (ARI, share of oracle)"}
-p = pipes[pipes["res_key"] == TRADE_RES]
+p = pipes[pipes["res_key"] == RES]
 datasets = sorted(p["dataset"].unique())
 fig, axes = plt.subplots(len(datasets), 3, figsize=(11.5, 3.1 * len(datasets)), constrained_layout=True,
                          squeeze=False)
@@ -235,7 +234,7 @@ for row, d in zip(axes, datasets):
     sub = p[(p["dataset"] == d) & (p["subsample"] == size)].assign(cost_gbs=lambda x: x["cost_s"] * x["mem_gb"])
     every = pipes[(pipes["dataset"] == d) & (pipes["subsample"] == size)].assign(
         cost_gbs=lambda x: x["cost_s"] * x["mem_gb"])  # every resolution: the report's fixed axes
-    a = arms(TRADE_RES, d, size)
+    a = arms(RES, d, size)
     front = set(dm.front(list(a), dm.relation(a))) if a else set()
     for ax, (x, y, title) in zip(row, trio):
         for _, r in sub.iterrows():
@@ -260,7 +259,7 @@ show(fig)
 ```
 
 ::: notes
-The baseline and each tool's defaults (all-gpu is rapids-singlecell's), at the resolution set in TRADE_RES (choosing-pipeline chunk), the dataset at its largest size. Ringed: the front among these five, pipelines no other of them dominates on accuracy, stability and cost together (the report's Dominance relation). Axes span these five pipelines at every resolution.
+The baseline and each tool's defaults (all-gpu is rapids-singlecell's), at the fixed resolution RES (setup chunk, 1 unless changed), the dataset at its largest size. Ringed: the front among these five, pipelines no other of them dominates on accuracy, stability and cost together (the report's Dominance relation). Axes span these five pipelines at every resolution.
 :::
 
 ## Takeaways
