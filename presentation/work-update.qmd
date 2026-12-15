@@ -1,0 +1,278 @@
+---
+title: "How do invisible computations affect downstream interpretations in single cell analysis?"
+subtitle: "Benjamin Griffiths – October - December 2026"
+format:
+  revealjs:
+    width: 1600
+    height: 900
+    slide-number: true
+    embed-resources: true
+    include-in-header:
+      text: |
+        <style>
+        .reveal .cell-output-display img { width: 100%; height: auto; max-height: 700px; object-fit: contain; }
+        .reveal .figure-and-bullets .cell-output-display img { max-height: 340px; }
+        </style>
+execute:
+  echo: false
+  warning: false
+jupyter: python3
+# Work update. Same slides, words and speaker notes as concordance-bench_work_update.pptx (press S).
+# The figures are drawn from the analysis results when this renders, with the analysis code:
+#   pixi run quarto render presentation/work-update.qmd
+# Results folders: PRESENT_MAIN (centred, default results/phase2_float64_L4_8core) and
+# PRESENT_SCALED (scaling on, default results/phase2_scaled_float64_L4_8core).
+# Title slide note: About 30 seconds. I benchmarked the standard clustering workflow across four tools:
+# do they give the same answer, where do they differ, and what does it cost?
+---
+
+```{python}
+#| label: setup
+import os
+import sys
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+from IPython.display import display
+
+REPO = Path.cwd().resolve().parent  # quarto runs this from presentation/
+sys.path.insert(0, str(REPO / "analysis"))
+import figures as fg  # noqa: E402  (the report's plot style)
+import matplotlib.pyplot as plt  # noqa: E402
+import matplotlib.ticker as mticker  # noqa: E402
+import dominance as dm  # noqa: E402
+import scaling_compare as scmp  # noqa: E402
+import stage_heat as sh  # noqa: E402
+
+MAIN = Path(os.environ.get("PRESENT_MAIN", REPO / "results/phase2_float64_L4_8core"))
+SCALED = Path(os.environ.get("PRESENT_SCALED", REPO / "results/phase2_scaled_float64_L4_8core"))
+TRADE_RES = "0.5"  # the trade-off slide's Leiden resolution (the report's res_key: "oracle", "0.05" ... "2")
+
+PIPE_ORDER = ["baseline", "scanpy-defaults", "tuned-cpu", "all-gpu", "hybrid", "seurat-defaults", "brisc-defaults"]
+PIPE_COLOUR = {p: fg.OMNICOL[i] for i, p in enumerate(PIPE_ORDER)}
+
+
+def tsv(folder, name):
+    return pd.read_csv(Path(folder) / f"phase2_{name}.tsv", sep="\t", dtype={"res_key": str})
+
+
+def show(fig):
+    display(fig)
+    plt.close(fig)
+```
+
+## The problem
+
+- The same cells can give different clusters depending on the tool
+- scanpy, rapids-singlecell, Seurat and brisc each choose their own PCA solver, neighbour search, clustering and defaults
+- Nobody measures which stage causes a disagreement
+- Steps: PCA → kNN graph → Leiden
+
+::: notes
+About 1.5 minutes. People pick a tool for language or speed, then treat its clusters as ground truth.
+:::
+
+## Questions
+
+- Where do differences between tools come from: the PCA, the neighbour graph or the clustering?
+- When is a GPU worth it?
+- (Which pipeline is best on accuracy, stability and cost, and how does that change from 5k to 100k cells?)
+
+::: notes
+About 1 minute. Everything after the method slides answers one of these.
+:::
+
+## Approach: stage by stage, then whole pipelines
+
+- Three stages as separate modules
+- Stage slices: vary one stage and hold the other two at an exact baseline (covariance-eigh PCA, brute-force kNN, leidenalg run to convergence), so any difference belongs to that stage
+- Full pipelines: 7 end-to-end pipelines as users run them (baseline, scanpy defaults, tuned CPU, all-GPU, hybrid, Seurat, brisc), seeds matched across stages
+- Run with omnibenchmark on rolandgarros
+
+::: notes
+About 2 minutes. Possible diagram: PCA → kNN → Clustering as three boxes, with the implementations under each. PCA: covariance-eigh (CPU, GPU), arpack, Lanczos (CPU, GPU), Jacobi (GPU), Seurat IRLBA, brisc Krylov, randomized (CPU, GPU). kNN: brute force (CPU, GPU), pynndescent (1 and 8 threads), Seurat annoy, brisc IVF. Clustering: leidenalg, igraph, cuGraph, Seurat Louvain, brisc Leiden.
+:::
+
+## What was measured
+
+- Stability: agreement between runs that differ only in a random seed
+- Reproducibility: replicate runs
+- Concordance: agreement between two implementations, against each one’s own seed noise
+- Accuracy: ARI against cell-type labels as a share of an oracle bound (also Jaccard and 1 − NVI)
+- Cost: wall time, CPU time and peak memory, per stage and per answer
+- Data: Hao 2021 PBMC, 30 cell types, nested sizes 5k–100k; 5 seeds × 3 replicates; 5 Leiden resolutions
+
+::: notes
+About 1.5 minutes. The oracle bound is what a supervised classifier achieves on the same embedding, so 1 would be as good as possible with labels. Sizes are nested, so differences between sizes are scale, not different cells.
+:::
+
+## Making the tools comparable
+
+- Scaling before PCA: Seurat and brisc scale genes by default → centre only
+- Neighbours: k=15
+- PCs for the graph: all 50
+- Graph type: Seurat and brisc cluster a shared-neighbour graph → the stage slices share one kNN graph
+- Still different by design: Seurat’s Louvain, scanpy’s 2 igraph iterations, brisc’s merging of small clusters and float32
+
+::: notes
+About 1 minute. Each of these changed results; the first changed the headline.
+:::
+
+## Finding 1: PCA Scaling improved Accuracy
+
+```{python}
+#| label: scaling-compare
+centred, cells = scmp.load(MAIN)
+scaled, cells_s = scmp.load(SCALED)
+t = scmp.compare(centred, scaled, {**cells_s, **cells}, ["1"], np.random.default_rng(0))
+import tempfile  # noqa: E402
+# scaling_compare.figure saves its figure and closes it; keep it open for a moment to show it here
+_close, plt.close = plt.close, (lambda *a, **k: None)
+try:
+    with tempfile.TemporaryDirectory() as tmp:
+        scmp.figure(t, "1", [p for p in PIPE_ORDER if p in set(t["pipeline"])], Path(tmp) / "scaling_compare_1.png")
+    fig = plt.gcf()
+finally:
+    plt.close = _close
+show(fig)
+```
+
+::: notes
+About 2.5 minutes. Scaled minus centred-only, for every pipeline and size, at resolution 1, five seeds per condition (replicate folders averaged). Filled: Benjamini-Hochberg q < 0.05 from an exact permutation test; bars: half the larger seed range. At 100k cells ARI rises by 0.045 to 0.067 for every pipeline, several times the seed range, while the seven centred pipelines span only 0.30 to 0.36. Raw ARI, Jaccard and 1 − NVI, not shares of the oracle: the bound differs between the two runs. Hao 2021 only.
+:::
+
+## Finding 4: clustering is where the tools part ways {.figure-and-bullets}
+
+```{python}
+#| label: clustering-concordance
+lo = sh.lowest(sh.from_results(MAIN, "cluster", measure="ari"))  # the report's scale: every resolution
+for _, fig in sh.figures(sh.from_results(MAIN, "cluster", "1", "ari"), "cluster", "ari", lo, " · resolution 1"):
+    show(fig)
+```
+
+- All five implementations cluster the same exact kNN graph; at resolution 1 any two agree at ARI 0.85–0.95
+- About half the pairs (26 of 50 across sizes) agree less than either tool agrees with its own seeds
+- Clearest case: cuGraph against leidenalg at 100k, 0.875 between them against 0.96 and 0.93 within each
+- Accuracy against the labels barely moves: 0.380–0.389 at resolution 1, 100k cells
+
+::: notes
+Cells: median ARI between two implementations' runs; diagonal: each one's own seed floor; black frame: the pair agrees less than both agree with themselves. cuGraph is the most self-consistent (0.963) yet lands on different partitions from leidenalg (0.875) and Seurat's Louvain (0.886). Other gaps are small: the median gap is about 0.00 to 0.01. At low resolutions seeds can split between two partitions, so read those panels with care.
+:::
+
+## Finding 6: a GPU pays off at scale; Leiden is the CPU bottleneck
+
+- All-GPU against the baseline: 1× at 5k cells, 1.2× at 10k, 1.7× at 25k, 5.6× at 100k
+- At 5k cells about 33 s of each pipeline is start-up
+- Leiden is 42% of the baseline’s time at 100k; the hybrid (GPU PCA and kNN, CPU Leiden) spends 148 of its 203 s in Leiden
+- Peak memory at 100k: Seurat 9.8 GB; all others under 4.2 GB; brisc under 1 GB
+
+::: notes
+About 1.5 minutes. Chart data, time per answer at 5k, 10k, 25k, 50k, 100k cells. All-GPU: 68, 67, 69, 79, 78 s. Baseline: 70, 81, 119, 189, 441 s. Start-up (imports, data loading) is 25 to 34 s for every Python pipeline, which hides any GPU advantage on small data.
+:::
+
+## Choosing Pipeline
+
+```{python}
+#| label: choosing-pipeline
+# The report's "Two measures at a time" (report/phase2.qmd, scatter_trio) for ARI at TRADE_RES:
+# each dataset at its largest size, the front (no other pipeline dominates under the deck's relation) ringed.
+pipes, obs, bounds = tsv(MAIN, "pipelines"), tsv(MAIN, "obs"), tsv(MAIN, "bounds")
+
+
+def fixed_lim(values, log=False, pad=0.06):
+    v = pd.to_numeric(pd.Series(values), errors="coerce").dropna().to_numpy()
+    if log:
+        v = v[v > 0]
+    if not len(v):
+        return None
+    lo, hi = float(v.min()), float(v.max())
+    if log:
+        return lo / (1 + 3 * pad), hi * (1 + 3 * pad)
+    span = hi - lo or abs(hi) or 1.0
+    return lo - pad * span, hi + pad * span
+
+
+def plain_log(axis):
+    axis.set_major_locator(mticker.LogLocator(subs=(1.0, 2.0, 5.0)))
+    axis.set_major_formatter(mticker.FuncFormatter(lambda v, _: f"{v:g}"))
+    axis.set_minor_formatter(mticker.NullFormatter())
+
+
+def arms(k, d, size):
+    p = pipes[(pipes["res_key"] == k) & (pipes["dataset"] == d) & (pipes["subsample"] == size)]
+    o = obs[(obs["tab"] == "pipeline") & (obs["metric"] == "accuracy_share") & (obs["res_key"] == k)
+            & (obs["dataset"] == d) & (obs["subsample"] == size)]
+    out = {}
+    for _, r in p.iterrows():
+        acc = o.loc[o["group"] == r["pipeline"], "value"].to_numpy()
+        cost = r["cost_s"] * r["mem_gb"] if np.isfinite(r.get("mem_gb", np.nan)) else np.nan
+        if len(acc) and np.isfinite(cost):
+            out[r["pipeline"]] = dict(acc=acc, stab=r["stability"], cost=cost)
+    return out
+
+
+trio = [("cost_gbs", "stability", "cost against stability"), ("cost_gbs", "accuracy_share", "cost against accuracy"),
+        ("stability", "accuracy_share", "accuracy against stability")]
+label = {"cost_gbs": "cost per answer (GB·s)", "stability": "stability (ARI)",
+         "accuracy_share": "accuracy (ARI, share of oracle)"}
+p = pipes[pipes["res_key"] == TRADE_RES]
+datasets = sorted(p["dataset"].unique())
+fig, axes = plt.subplots(len(datasets), 3, figsize=(11.5, 3.1 * len(datasets)), constrained_layout=True,
+                         squeeze=False)
+for row, d in zip(axes, datasets):
+    b = bounds[bounds["dataset"] == d]
+    size, cells_ = b.loc[b["cells"].idxmax(), "subsample"], int(b["cells"].max())
+    sub = p[(p["dataset"] == d) & (p["subsample"] == size)].assign(cost_gbs=lambda x: x["cost_s"] * x["mem_gb"])
+    every = pipes[(pipes["dataset"] == d) & (pipes["subsample"] == size)].assign(
+        cost_gbs=lambda x: x["cost_s"] * x["mem_gb"])  # every resolution: the report's fixed axes
+    a = arms(TRADE_RES, d, size)
+    front = set(dm.front(list(a), dm.relation(a))) if a else set()
+    for ax, (x, y, title) in zip(row, trio):
+        for _, r in sub.iterrows():
+            on = r["pipeline"] in front
+            ax.scatter(r[x], r[y], s=70 if on else 40, color=PIPE_COLOUR.get(r["pipeline"], "#555"),
+                       label=r["pipeline"], edgecolors="#222" if on else "none", linewidths=1.6 if on else 0,
+                       zorder=3)
+        if x == "cost_gbs":
+            ax.set_xscale("log")
+            plain_log(ax.xaxis)
+        if (lx := fixed_lim(every[x], x == "cost_gbs")):
+            ax.set_xlim(*lx)
+        if (ly := fixed_lim(every[y])):
+            ax.set_ylim(*ly)
+        ax.set_xlabel(label[x])
+        ax.set_ylabel(label[y])
+        ax.set_title(f"{d} · {cells_ / 1000:g}k · {title}", loc="left", fontsize=8)
+h, l = axes[0][0].get_legend_handles_labels()
+keep = {lab: hh for hh, lab in zip(h, l)}
+fig.legend(keep.values(), keep.keys(), loc="outside right center", frameon=False, fontsize=7)
+show(fig)
+```
+
+::: notes
+Each pipeline at the resolution set in TRADE_RES (setup chunk), the dataset at its largest size. Ringed: the front, pipelines no other pipeline dominates on accuracy, stability and cost together (the report's Dominance section).
+:::
+
+## Takeaways
+
+- Defaults, not tools, made the biggest difference: scaling before PCA moved accuracy more than any choice of implementation
+- The upstream stages agree; Leiden’s seed noise and the choice of resolution decide what users see
+- Speed is where the tools really differ: a GPU pays off from about 25k cells; brisc is the cheapest by far but less accurate at scale
+- One dataset so far: these are hypotheses to test, not general conclusions
+
+::: notes
+About 1 minute.
+:::
+
+## Status and next steps
+
+- Done: kNN slice rerun on current code, Seurat at 15 neighbours; concordance heatmaps for every stage
+- Done: every pipeline rerun with genes scaled to unit variance (scaling-on run)
+- Next: more datasets (only Hao 2021 so far)
+- Next: scaling as its own question, and a label-free rule for choosing the Leiden resolution
+- Questions and suggestions welcome, especially on datasets
+
+::: notes
+About 1 minute. Close by asking for input on which datasets to add and how to pick a resolution without labels.
+:::
